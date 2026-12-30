@@ -86,7 +86,7 @@
       },
       "user": {
         "title": "Connect an existing Sesame device",
-        "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret, or paste the owner or manager QR text (ssm://UI share URL or its decoded sk field). Verification requires Bluetooth. Read-only blocks lock and unlock commands.",
+        "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret, or paste the owner or manager QR text (ssm://UI share URL or its decoded sk field). Verification requires Bluetooth. Read-only blocks lock, unlock, auto-lock, clock and calibration commands.",
         "data": {"address": "Bluetooth address", "secret": "Local secret or share text", "qr_image": "Or upload one cropped owner or manager share QR (PNG, up to 2 MiB; not the device label)", "touch": "Confirm Touch monitoring at this address (hardware UNTESTED, always read-only, hex secret only; never enter a PIN)", "read_only": "Read-only monitoring"}
       },
       "reauth_confirm": {

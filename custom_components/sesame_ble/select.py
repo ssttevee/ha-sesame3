@@ -6,7 +6,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from sesame_protocol import AUTO_LOCK_SECONDS
+from pysesame_os3 import AUTO_LOCK_SECONDS
 
 from . import SesameEntry
 from .entity import SesameEntity

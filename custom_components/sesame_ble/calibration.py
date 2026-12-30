@@ -7,7 +7,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
-from sesame_protocol import Endpoints
+from pysesame_os3 import Endpoints
 
 from . import READ_ONLY, Sesame
 from .ble import TRANSPORT_ERRORS, Failure, Link

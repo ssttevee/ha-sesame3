@@ -10,7 +10,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from sesame_protocol import (
+from pysesame_os3 import (
     AUTO_LOCK_SECONDS,
     Client,
     Settings,

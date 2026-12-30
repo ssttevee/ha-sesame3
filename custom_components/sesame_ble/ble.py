@@ -13,7 +13,7 @@ from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
-from sesame_protocol import (
+from pysesame_os3 import (
     Client,
     Endpoints,
     LoginAuthenticationError,

@@ -20,7 +20,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
-from sesame_protocol import Advertisement, parse_advertisement
+from pysesame_os3 import Advertisement, parse_advertisement
 
 from . import DOMAIN, READ_ONLY, TOUCH_MODELS, SesameEntry, make_client
 from .ble import TRANSPORT_ERRORS, Failure, Link

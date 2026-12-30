@@ -4,7 +4,7 @@ import re
 from base64 import b64decode
 from urllib.parse import unquote
 
-from sesame_protocol import Advertisement
+from pysesame_os3 import Advertisement
 
 MODELS = {5: "Sesame 5", 7: "Sesame 5 Pro", 16: "Sesame 5 US"}
 

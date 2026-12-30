@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from cryptography.hazmat.primitives.ciphers.algorithms import AES
 from cryptography.hazmat.primitives.cmac import CMAC
 from homeassistant.components import bluetooth
-from sesame_protocol import Client
+from pysesame_os3 import Client
 
 KEY = bytes(range(16))
 ADDRESS = "AA:BB:CC:DD:EE:FF"

@@ -1,7 +1,7 @@
 """Allowlist only health data; never serialize entry, route or exception text."""
 
 from homeassistant.core import HomeAssistant
-from sesame_protocol import Status
+from pysesame_os3 import Status
 
 from . import SesameEntry
 
