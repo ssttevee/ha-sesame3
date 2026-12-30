@@ -1,0 +1,30 @@
+"""Guard against empty, partial, duplicated or silently changed suites."""
+
+import unittest
+
+from runtime import check_ids
+
+
+class Parity(unittest.TestCase):
+    def test_inventory(self):
+        ids = [
+            "test_ble.Transport.test_push",
+            "test_ha.Runtime.test_discover",
+            "test_ha.Runtime.test_optional_sensors",
+            "test_onboarding.Onboarding.test_reauth",
+            "test_operations.Operations.test_endpoint_events",
+            "test_motion.Motion.test_timeout_is_not_jam",
+        ]
+        check_ids(ids, list(reversed(ids)))
+        extra = ids + ["test_new.Extra.test_new"]
+        check_ids(extra, extra)
+        for actual, expected in (
+            ([], []), (ids[:-1], ids[:-1]), (extra, ids), (ids, extra),
+            (ids + ids, ids + ids), (ids, ids[:-1] + ["test_motion.Motion.test_other"]),
+        ):
+            with self.assertRaises(SystemExit):
+                check_ids(actual, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

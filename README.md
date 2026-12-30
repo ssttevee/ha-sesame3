@@ -2,6 +2,19 @@
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
 
+## Offline compatibility check (development HEAD)
+
+This branch needs the matching sibling protocol checkout, **not** the old 0.2.0 release wheel. From the integration root with committed integration changes, a populated uv cache and the clean `.venv-lab` described below, run:
+
+```sh
+(cd ../sesame-protocol && uv build --offline --wheel)
+WHEEL=../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
+```
+
+Use only a trusted local build. The candidate check runs real pinned Core against source with that wheel and an ephemeral extraction of HEAD without a top-level protocol. It requires identical unique test IDs, key Bluetooth, config flow, reauth, event, motion and optional diagnostic coverage, and no skips or expected failures. It does not update release pins or write a deployable archive. Until fan-in versions the package, keep this development wheel separate from the release of the same name. The release instructions and `test_lab.py` below apply to the original pinned release checkout.
+
+For existing keys, discovery and credential checks reject unregistered advertisements without connecting. Setup checks the model and UUID again when a newer advertisement is available. Manual hex entry without advertising data still requires a verified login. Neither discovery nor reauthentication claims a device.
+
 ## HAOS lab ZIP (Sesame BLE 0.3.0, protocol 0.2.0, Core 2026.12.2)
 
 Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `b6886a24084af0f38d8f96e51154b0fb637dfa99`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.

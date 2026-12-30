@@ -24,9 +24,14 @@ def build(wheel):
         != "facfc72d6b805b2a63c8c6ff99a6437c1060fd6a2ff2c5cab5092db5fd05e83d"
     ):
         raise SystemExit("Unapproved protocol wheel: SHA256 mismatch")
-    files = {ROOT + "LICENSE": git("show", REV + ":LICENSE")}
-    for path in git("ls-tree", "-r", "--name-only", REV, ROOT).decode().splitlines():
-        data = git("show", REV + ":" + path)
+    return _bundle(REV, wheel)
+
+
+def _bundle(revision, wheel):
+    files = {ROOT + "LICENSE": git("show", revision + ":LICENSE")}
+    paths = git("ls-tree", "-r", "--name-only", revision, ROOT)
+    for path in paths.decode().splitlines():
+        data = git("show", revision + ":" + path)
         if path.endswith(".py"):
             data = data.replace(
                 b"from sesame_protocol import ",

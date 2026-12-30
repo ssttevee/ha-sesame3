@@ -46,6 +46,9 @@ class Lab(unittest.TestCase):
         if artifact := os.environ.get("LAB_ZIP"):
             self.assertEqual(Path(artifact).read_bytes(), output.read_bytes())
             output = Path(artifact)
+        self.check_bundle(output, tmp)
+
+    def check_bundle(self, output, tmp):
         with ZipFile(output) as bundle, ZipFile(WHEEL) as wheel:
             files = {ROOT + "LICENSE": Path("LICENSE").read_bytes()}
             for path in Path(ROOT).rglob("*"):
@@ -69,17 +72,22 @@ class Lab(unittest.TestCase):
             )
             bundle.extractall(tmp)
 
+        inventory = (tmp / "source.json").resolve()
+        python = [sys.executable, "-I", "-B"]
+        subprocess.run(
+            [*python, "tools/runtime.py", inventory, WHEEL], check=True
+        )
         # Change only the fixture import, never the extracted integration.
         for path in Path("tests").glob("test_*.py"):
             data = path.read_text()
             (tmp / path.name).write_text(
                 data.replace(
-                    "from sesame_protocol import Client",
-                    "from custom_components.sesame_ble._vendor.sesame_protocol import Client",
+                    "from sesame_protocol import ",
+                    "from custom_components.sesame_ble._vendor.sesame_protocol import ",
                 )
             )
         (tmp / "runtime.py").write_bytes(Path("tools/runtime.py").read_bytes())
-        subprocess.run([sys.executable, "-E", "-s", "runtime.py"], cwd=tmp, check=True)
+        subprocess.run([*python, "runtime.py", inventory], cwd=tmp, check=True)
 
 
 if __name__ == "__main__":

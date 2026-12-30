@@ -1,5 +1,6 @@
-"""Run inside the temporary extracted HAOS config only."""
+"""Offline Core runner for source and extracted integrations."""
 
+import json
 import sys
 import unittest
 from importlib.metadata import PackageNotFoundError, version
@@ -23,6 +24,29 @@ def offline(event, args):
         raise AssertionError(f"Offline test attempted {event}")
 
 
+def test_ids(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from test_ids(test)
+        else:
+            yield test.id()
+
+
+def check_ids(ids, expected):
+    required = {
+        "test_ble.Transport.test_push",
+        "test_ha.Runtime.test_discover",
+        "test_ha.Runtime.test_optional_sensors",
+        "test_onboarding.Onboarding.test_reauth",
+        "test_operations.Operations.test_endpoint_events",
+        "test_motion.Motion.test_timeout_is_not_jam",
+    }
+    if missing := required.difference(ids):
+        raise SystemExit(f"Missing coverage: {sorted(missing)}")
+    if len(set(ids)) != len(ids) or sorted(ids) != sorted(expected):
+        raise SystemExit("Duplicate tests or source/extraction mismatch")
+
+
 if __name__ == "__main__":
     sys.addaudithook(offline)
     core = version("homeassistant")
@@ -34,13 +58,32 @@ if __name__ == "__main__":
         pass
     else:
         raise SystemExit("Protocol distribution installed")
+    sys.path.insert(0, str(Path.cwd()))
     if find_spec("sesame_protocol") is not None:
         raise SystemExit("Top-level protocol importable")
-    print(f"Core {core}, no top-level protocol", flush=True)
-    suite = unittest.defaultTestLoader.discover(".")
+    inventory = Path(sys.argv[1])
+    source = len(sys.argv) == 3
+    if source:
+        wheel = Path(sys.argv[2]).resolve()
+        sys.path.insert(0, str(wheel))
+    print(f"Core {core}, {'source' if source else 'extracted'}", flush=True)
+    suite = unittest.defaultTestLoader.discover("tests" if source else ".")
+    ids = list(test_ids(suite))
+    check_ids(ids, ids if source else json.loads(inventory.read_text()))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful() or result.skipped or result.testsRun != 42:
-        raise SystemExit("Expected all 42 tests to pass")
+    if (
+        not result.wasSuccessful()
+        or result.skipped
+        or result.expectedFailures
+        or result.testsRun != len(ids)
+    ):
+        raise SystemExit("Expected every discovered test to pass")
+    if source:
+        expected = wheel / "sesame_protocol/__init__.py"
+        if Path(sys.modules["sesame_protocol"].__file__) != expected:
+            raise SystemExit("Unexpected source protocol origin")
+        inventory.write_text(json.dumps(ids))
+        sys.exit(0)
     module = sys.modules["custom_components.sesame_ble._vendor.sesame_protocol"]
     expected = Path("custom_components/sesame_ble/_vendor/sesame_protocol/__init__.py")
     if not expected.samefile(module.__file__) or "sesame_protocol" in sys.modules:
