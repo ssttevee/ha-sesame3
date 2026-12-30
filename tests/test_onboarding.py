@@ -92,8 +92,8 @@ class Onboarding(IsolatedAsyncioTestCase):
     async def test_discovery_screening(self):
         self.routes()
         for data, reason in (
-            (bytes([7, 1, 0]) + UUID, "needs_setup"),
-            (bytes([7, 0, 2]) + UUID, "needs_setup"),
+            (bytes([7, 1, 0]) + UUID, "registration"),
+            (bytes([7, 0, 2]) + UUID, "registration"),
             (bytes([7, 0, 1]) + UUID[:-1], "not_supported"),
             (bytes([8, 0, 1]) + UUID, "not_supported"),
         ):
@@ -101,7 +101,11 @@ class Onboarding(IsolatedAsyncioTestCase):
             result = await self.flow.async_init(
                 DOMAIN, context={"source": "bluetooth"}, data=info
             )
-            self.assertEqual(result.get("reason"), reason)
+            if reason == "registration":
+                self.assertEqual(result["step_id"], reason)
+                self.flow.async_abort(result["flow_id"])
+            else:
+                self.assertEqual(result.get("reason"), reason)
         self.assertFalse(self.peers)
 
     async def test_recheck_identity_before_login(self):

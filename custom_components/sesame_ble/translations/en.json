@@ -50,6 +50,11 @@
   "config": {
     "flow_title": "Sesame {address}",
     "step": {
+      "registration": {
+        "title": "New or reset Sesame — review only",
+        "description": "{model} at {address} reports that it is not registered. Home Assistant cannot safely register this lock. Check the physical unit in your possession, away from other locks. A Bluetooth address or printed label is not a key or proof of ownership. Cancel if unsure. Continue only to check discovery again and see recovery guidance. Nothing will be written to the lock.",
+        "data": {"possession": "I have identified this lock in my possession and am authorized to set it up"}
+      },
       "user": {
         "title": "Connect an existing Sesame lock",
         "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret, or paste the owner or manager QR text (ssm://UI share URL or its decoded sk field). Verification requires Bluetooth. Read-only blocks lock and unlock commands.",
@@ -67,7 +72,8 @@
       }
     },
     "error": {
-      "needs_setup": "This lock reports it is not registered. Set it up before using an existing key.",
+      "confirm_possession": "Confirm possession and authorization or cancel.",
+      "needs_setup": "This lock reports that it is unregistered. Check the physical device and open its Bluetooth discovery card. Do not enter the printed label as a key.",
       "invalid_address": "Enter a Bluetooth address with six colon-separated hexadecimal pairs.",
       "invalid_secret": "Enter 32 hexadecimal digits, an ssm://UI share URL or the complete Base64 sk value.",
       "invalid_share": "Use a Sesame 5 family owner or manager key, not a guest link.",
@@ -80,7 +86,8 @@
       "cannot_connect": "No verified status received. Check Bluetooth coverage and free connection slots."
     },
     "abort": {
-      "needs_setup": "This lock reports it is not registered. Set it up before using an existing key.",
+      "registration_changed": "Discovery changed or disappeared. Nothing was sent. Check the physical device and its registration state before continuing.",
+      "registration_unavailable": "A lost registration reply could leave you without the owner key. Home Assistant sent nothing. For a new or reset lock, use manufacturer setup and calibration, then import the existing key and make an encrypted backup. If setup was interrupted, do not repeat it or reset the lock. Recover the current key from the owner or contact manufacturer support.",
       "unique_id_mismatch": "This entry does not match the lock address.",
       "already_configured": "This lock is already configured.",
       "already_in_progress": "Setup for this lock is already in progress.",

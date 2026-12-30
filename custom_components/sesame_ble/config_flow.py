@@ -21,7 +21,7 @@ from sesame_protocol import Advertisement, Client, parse_advertisement
 
 from . import DOMAIN, READ_ONLY, SesameEntry
 from .ble import TRANSPORT_ERRORS, Failure, Link
-from .credentials import CredentialError, parse_secret
+from .credentials import MODELS, CredentialError, parse_secret
 
 PASSWORD = TextSelector(
     TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
@@ -48,6 +48,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     _address: str | None = None
     _advertisement: Advertisement | None = None
+    _review_data: bytes | None = None
 
     @staticmethod
     @callback
@@ -69,10 +70,40 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         self._advertisement = adv
         await self.async_set_unique_id(address)
         self._abort_if_unique_id_configured()
-        if not adv.registered:
-            return self.async_abort(reason="needs_setup")
         self.context["title_placeholders"] = {"address": address}
+        if not adv.registered:
+            self._review_data = bytes(discovery_info.manufacturer_data[0x055A])
+            return await self.async_step_registration()
         return await self.async_step_user()
+
+    async def async_step_registration(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        """Review only. No safe recovery contract for a lost registration reply."""
+        if not self._address or not self._advertisement or not self._review_data:
+            return self.async_abort(reason="not_supported")
+        if user_input is not None and user_input.get("possession") is True:
+            self._abort_if_unique_id_configured()
+            info = bluetooth.async_last_service_info(
+                self.hass, self._address, connectable=True
+            )
+            if (
+                not info
+                or not info.connectable
+                or info.address.upper() != self._address
+                or info.manufacturer_data.get(0x055A) != self._review_data
+            ):
+                return self.async_abort(reason="registration_changed")
+            return self.async_abort(reason="registration_unavailable")
+        return self.async_show_form(
+            step_id="registration",
+            data_schema=vol.Schema({vol.Required("possession", default=False): bool}),
+            errors={} if user_input is None else {"possession": "confirm_possession"},
+            description_placeholders={
+                "model": MODELS[self._advertisement.model],
+                "address": self._address,
+            },
+        )
 
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
         return await self._credentials("user", user_input)

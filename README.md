@@ -15,6 +15,17 @@ Use only a trusted local build. The candidate check runs real pinned Core agains
 
 For existing keys, discovery and credential checks reject unregistered advertisements without connecting. Setup checks the model and UUID again when a newer advertisement is available. Manual hex entry without advertising data still requires a verified login. Neither discovery nor reauthentication claims a device.
 
+## New or physically reset locks
+
+**Review only, not app-free registration.** Open the Bluetooth discovery card with the lock in your possession, isolated from similar units. Check the model and address independently. A printed label, QR identifier or Bluetooth advertisement is not a credential or proof that you own a lock. Only confirm if authorized. This checks the latest discovery data again; it does not connect, save a key, claim, reset, calibrate or move the lock. Cancel if uncertain. The manufacturer registration flag cannot distinguish a factory-new unit from a reset one.
+
+The SDKs return the lock public key **after** the registration request. A lost reply could leave the lock registered with no recoverable owner key. Saving a client key before sending isn't enough. See `sesame-protocol/REGISTRATION.md` in the sibling project for source links and the safety requirements. This integration has no automatic retry or resume for registration.
+
+- For a known new or reset unit, use manufacturer setup and guided endpoint calibration first. Keep a physical way in, the door open and the mechanism clear. Then import the existing local key; start read-only until positions are verified. If an old entry exists, use Reconfigure with the new key for the same device.
+- If registration was interrupted elsewhere, stop. Do not retry or reset on the strength of a discovery card. Check with the owner, restore a current credential or contact manufacturer support. A previous key or backup may no longer work after reset.
+- Keep the original owner credential in a password manager. HA has no key export here. The config entry contains the local secret; protect the host and never share `.storage`, share links, packet logs or backup files. After verified import or key changes, make an **encrypted** Home Assistant backup under Settings → System → Backups. Keep a separate offline copy of the emergency kit (including its encryption key) away from the backup. Verify recovery in isolation with Bluetooth and automations disabled. Restore only a trusted backup matching the current registration.
+- Removing the integration, deleting a backup or changing HA access does not revoke copies of the lock credential. For lost or exposed keys use the manufacturer's ownership and revocation procedure. Account for other users, old backups, physical access and recalibration before considering a physical reset.
+
 ## HAOS lab ZIP (Sesame BLE 0.3.0, protocol 0.2.0, Core 2026.12.2)
 
 Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `b6886a24084af0f38d8f96e51154b0fb637dfa99`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
