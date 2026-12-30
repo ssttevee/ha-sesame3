@@ -13,7 +13,7 @@ from sesame_protocol import Client, Status
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
 
 DOMAIN = "sesame_ble"
-PLATFORMS = [Platform.LOCK, Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS = [Platform.LOCK, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
 RETRY = 5
 
 
@@ -23,6 +23,7 @@ class Sesame:
         self.protocol = Client(bytes.fromhex(secret))
         self.status: Status | None = None
         self.listeners: set[Callable[[], None]] = set()
+        self.command_listeners: set[Callable[[bool], None]] = set()
         self.link: Link | None = None
         self.session_start: datetime | None = None
         self.last_status: datetime | None = None
@@ -77,6 +78,8 @@ class Sesame:
             raise HomeAssistantError(
                 "Sesame command unavailable or unconfirmed"
             ) from None
+        for listener in tuple(self.command_listeners):
+            listener(locked)
 
 
 type SesameEntry = ConfigEntry[Sesame]

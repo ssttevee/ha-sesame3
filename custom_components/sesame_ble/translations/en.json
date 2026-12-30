@@ -1,6 +1,20 @@
 {
   "title": "Sesame BLE",
   "entity": {
+    "event": {
+      "ha_command": {
+        "name": "Home Assistant command",
+        "state_attributes": {
+          "event_type": {"state": {"lock_confirmed": "Lock command confirmed", "unlock_confirmed": "Unlock command confirmed"}}
+        }
+      },
+      "endpoint": {
+        "name": "Lock position change",
+        "state_attributes": {
+          "event_type": {"state": {"locked": "Locked", "unlocked": "Unlocked"}}
+        }
+      }
+    },
     "sensor": {
       "cell_voltage": {"name": "Battery cell voltage"},
       "position": {"name": "Mechanical position"},
