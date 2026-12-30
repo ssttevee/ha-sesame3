@@ -11,3 +11,5 @@ aiousbwatcher==1.1.2
 serialx==1.15.1
 aiohasupervisor==0.11.0
 ifaddr==0.2.0
+# Synthetic image generation only; not needed by HAOS.
+qrcode==8.2
