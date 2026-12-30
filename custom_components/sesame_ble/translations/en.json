@@ -1,6 +1,8 @@
 {
   "title": "Sesame BLE",
   "entity": {
+    "select": {"auto_lock": {"name": "Auto-lock delay (seconds)", "state": {"off": "Off"}}},
+    "button": {"sync_clock": {"name": "Sync clock"}},
     "event": {
       "ha_command": {
         "name": "Home Assistant command",
@@ -32,7 +34,7 @@
     "step": {
       "init": {
         "title": "Lock control",
-        "description": "Read-only keeps status updates and blocks new lock and unlock commands, including automations. It cannot cancel a command already sent.",
+        "description": "Read-only keeps status updates and blocks new lock, unlock, auto-lock and clock commands, including automations. It cannot cancel a command already sent.",
         "data": {"read_only": "Read-only monitoring"}
       }
     }

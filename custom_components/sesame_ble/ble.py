@@ -56,10 +56,14 @@ class MechanicalError(ConnectionError):
 
 class Link:
     def __init__(
-        self, protocol: Client, publish: Callable[[Status | Settings | None], None]
+        self,
+        protocol: Client,
+        publish: Callable[[Status | Settings | None], None],
+        settings_changed: Callable[[], None] | None = None,
     ):
         self.protocol = protocol
         self.publish = publish
+        self._settings_changed = settings_changed
         self.device: bleak.BleakClient | None = None
         self.tx: BleakGATTCharacteristic
         self.closed = asyncio.Event()
@@ -132,24 +136,53 @@ class Link:
         return self._pending is not None
 
     async def command(self, locked: bool) -> None:
+        await self._execute(
+            self.protocol.lock if locked else self.protocol.unlock, locked=locked
+        )
+
+    async def set_auto_lock(self, seconds: int) -> None:
+        await self._execute(lambda: self.protocol.set_auto_lock(seconds), delay=seconds)
+
+    async def set_time(self, epoch: int) -> None:
+        await self._execute(lambda: self.protocol.set_time(epoch))
+
+    async def _execute(
+        self,
+        build: Callable[[], tuple[bytes, ...]],
+        *,
+        locked: bool | None = None,
+        delay: int | None = None,
+    ) -> None:
         # Reject overlap rather than queueing intent across a disconnect.
         if not self._online or self._pending or not self.protocol.ready:
             raise ConnectionError
         self._pending = asyncio.Event()
         self._intent = locked
+        before = self.protocol.settings
         self._accepted = False
         self._position = None
         self._mechanical_error = None
         try:
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 self._check()
-                packets = self.protocol.lock() if locked else self.protocol.unlock()
-                await self._write(packets)
+                await self._write(build())
                 while True:
                     if self._mechanical_error:
                         raise MechanicalError(self._mechanical_error)
                     self._check()
-                    if self._accepted and self._position is locked:
+                    # Every settings publish creates a new immutable snapshot,
+                    # even when the value is unchanged. Never confirm from cache.
+                    current = self.protocol.settings
+                    confirmed = delay is None or (
+                        current is not None
+                        and current is not before
+                        and current.auto_lock_seconds == delay
+                    )
+                    if (
+                        self._accepted
+                        and confirmed
+                        and (locked is None or self._position is locked)
+                    ):
                         return
                     self._pending.clear()
                     await self._pending.wait()
@@ -249,7 +282,7 @@ class Link:
             if self._online:
                 self.moving_to_locked = self._motion(previous, result.event)
                 self.publish(result.event)
-            if self._pending:
+            if self._pending and self._intent is not None:
                 # Multiple notifications may arrive before command() resumes.
                 if result.event.motor_critical:
                     self._mechanical_error = Failure.MOTOR
@@ -257,10 +290,15 @@ class Link:
                     self._mechanical_error = Failure.CLUTCH
                 self._position = result.event.locked
                 self._pending.set()
-        elif isinstance(result.event, Settings) and self.moving_to_locked is not None:
+        elif isinstance(result.event, Settings) and self._online:
             # Do not evaluate an old position against a new calibration.
-            self.moving_to_locked = None
-            self.publish(result.event)
+            if self.moving_to_locked is not None:
+                self.moving_to_locked = None
+                self.publish(result.event)
+            elif self._settings_changed:
+                self._settings_changed()
+            if self._pending:
+                self._pending.set()
         elif isinstance(result.event, Reply) and self._pending:
             if result.event.result:
                 self.invalidate(Failure.REJECTED)
