@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 WHEEL = Path(
     os.environ.get(
-        "WHEEL", "../sesame-protocol/dist/sesame_protocol-0.3.0-py3-none-any.whl"
+        "WHEEL", "../sesame-protocol/dist/sesame_protocol-0.4.0-py3-none-any.whl"
     )
 )
 ROOT = "custom_components/sesame_ble/"
@@ -59,7 +59,7 @@ class Lab(unittest.TestCase):
                     )
             for name in ("__init__.py", "registration.py", "py.typed", "LICENSE"):
                 src = (
-                    "sesame_protocol-0.3.0.dist-info/licenses/"
+                    "sesame_protocol-0.4.0.dist-info/licenses/"
                     if name == "LICENSE"
                     else "sesame_protocol/"
                 )

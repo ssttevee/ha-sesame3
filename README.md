@@ -12,11 +12,11 @@ Use the manufacturer app for credential changes. The protocol's experimental Pro
 
 ## Offline compatibility check (development HEAD)
 
-This branch needs the matching sibling protocol checkout, **not** the old 0.2.0 release wheel. From the integration root with committed integration changes, a populated uv cache and the clean `.venv-lab` described below, run:
+This branch needs the matching sibling protocol checkout, **not** the old 0.3.0 release wheel. From the integration root with committed integration changes, a populated uv cache and the clean `.venv-lab` described below, run:
 
 ```sh
 (cd ../sesame-protocol && SOURCE_DATE_EPOCH=1700000000 uv build --offline --wheel --out-dir dist/candidate)
-WHEEL=../sesame-protocol/dist/candidate/sesame_protocol-0.3.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
+WHEEL=../sesame-protocol/dist/candidate/sesame_protocol-0.4.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
 ```
 
 Use only a trusted local build. The candidate check runs pinned Core against source with that wheel and a temporary extraction of HEAD without a top-level protocol. It requires identical unique test IDs and no skips or expected failures. It does not update release pins or write a deployable archive.
@@ -38,20 +38,20 @@ The SDKs return the lock public key **after** the registration request. A lost r
 
 After authentication, open **Configure → Calibrate or replace lock positions**. Save any read-only change separately. Keep the door open, disable device auto-lock and pause automations first. This flow doesn't operate the motor or change the timer. Other controllers and the device itself can still move the lock.
 
-Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away and back if already at an endpoint. Each step needs a new stopped, fault-free reading within 20 seconds. Check the signed positions (either direction is valid), leave the lock unlocked and explicitly confirm. Close before confirmation to cancel. Capture reserves this connection against HA motor commands for up to two minutes; disconnect or expiry invalidates the samples.
+Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away and back if already at an endpoint. Each step needs a new stopped, fault-free reading within 20 seconds. Check the signed positions (either direction is valid), leave the lock unlocked and explicitly confirm. Close before confirmation to cancel. Capture reserves this connection against HA motor, timer and clock commands for up to two minutes; disconnect or expiry invalidates the samples.
 
 Confirmation sends one settings write. After acceptance, monitoring reconnects to verify both settings from a fresh authenticated session. A timeout, disconnect or mismatch can leave the outcome unknown; don't assume the previous settings survived or blindly repeat the write. Verify manually with the door open before restoring automations. No hardware validation yet.
 
-## HAOS lab ZIP (Sesame BLE 0.4.0, protocol 0.3.0, Core 2026.12.2)
+## HAOS lab ZIP (Sesame BLE 0.5.0, protocol 0.4.0, Core 2026.12.2)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `f92bd260badbf4aaa4e4cff3da04ca3446aef02e`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `fd6a869f570701e7491da27bcababb1e72209bce`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
 
 ```sh
 set -eu
-export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.3.0-py3-none-any.whl}
-export LAB_ZIP=dist/sesame-ble-haos-f92bd26.zip
+export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.4.0-py3-none-any.whl}
+export LAB_ZIP=dist/sesame-ble-haos-0.5.0-fd6a869.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' 9d551d6ded88af3c82b3c5fe90f9d32713763e9afd6983453715927cb11cc53d "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' a508fbd15bcb74b527e7996bece0190f495151c072ef3fe59de1cb7a29a98333 "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -71,12 +71,12 @@ The test compares two builds and the supplied ZIP, checks every member and rejec
 
 ## Reproduce locally (unbundled source)
 
-Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel** from the local `sesame-protocol` project at commit `c7a6b701ff2698efaa962dcb58c4f4fac3416264`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
+Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel** from the local `sesame-protocol` project at commit `74ce4188b8923dbeba944fa7c1f4456f74de93aa`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
 
 ```sh
 set -eu
-WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.3.0-py3-none-any.whl}
-printf '%s  %s\n' 890296f588a789ab28b1a689f87ba5cb867e98280d86f622d21459cb479262d5 "$WHEEL" | sha256sum -c -
+WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.4.0-py3-none-any.whl}
+printf '%s  %s\n' 67de73031bb03c935d81478f822a9540d5a1a47f68d0eae1e9d95fb95574ae6c "$WHEEL" | sha256sum -c -
 uv venv --python 3.14 .venv-test
 uv pip install --python .venv-test/bin/python -r requirements-test.txt "$WHEEL"
 uv pip check --python .venv-test/bin/python
@@ -123,9 +123,9 @@ Enable individual diagnostic sensors on the device page as needed. None polls th
 
 Use **Download diagnostics** on the integration entry. The integration reports session readiness, reconnect count, current cell mV and warning flags (null offline), and the last link or command failure category since load, retained after recovery. Check Bluetooth coverage and slots for connection failures; check model and credentials for authentication/protocol failures. A timeout is not proof of a motor fault. The report omits identifiers, entry data, position, timestamps, packets and backend messages. Review HA's own system metadata before sharing.
 
-## Device configuration (source branch)
+## Device configuration (locks only)
 
-These controls require the matching protocol source, not the old lab wheel. To test from this checkout with Core dependencies already installed, use `PYTHONPATH=../sesame-protocol/src python -B -m unittest discover -s tests`.
+These controls require protocol 0.4.0. To test from this checkout with Core dependencies already installed, use `PYTHONPATH=../sesame-protocol/src python -B -m unittest discover -s tests`.
 
 - **Auto-lock delay (seconds)** changes the lock itself, not an HA timer. `off` sends zero. The other choices are the [Sesame 5 app presets](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameApp/src/main/java/co/candyhouse/app/ble/LockSettings.kt#L111-L115) from 3 through 3600 seconds. The select shows authenticated mechanical settings only. Missing or unrecognized values stay unknown and block changes. Success requires both acceptance and a new matching settings report, in either order. Firmware that only reports settings on login may apply a change but leave it unconfirmed: check the value after reconnect before acting again.
 - **Sync clock** is a one-shot button. Check HA's host clock first. Pressing sends whole UTC Unix seconds; success means the lock acknowledged the command, not independent verification of its RTC. The [OS3 SDK](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/base/CHSesameOS3LockBase.kt#L119-L124) corrects drift over three seconds on login. The [Hub 3 client login](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/hub3/CHHub3Device.kt#L55-L70) does not establish a Hub-to-lock sync schedule. HA does not assume one: no automatic correction at login, heartbeat or periodic writes.
@@ -136,10 +136,10 @@ Read-only blocks both controls. Configuration and motor commands share one slot;
 
 With HA Bluetooth enabled, use the discovered Sesame BLE card or Add Integration → Sesame BLE and enter the fixed Bluetooth MAC (colon separated). Both use the uppercase address, independent of adapter, for duplicate prevention and registry identity. Rotating addresses are not supported. Discovery matches connectable CANDY HOUSE manufacturer 0x055A advertisements, model byte 5, 7 or 16; manual setup still needs a connectable route in HA. Enter the 32 hexadecimal digits of the local secret in the password field. Setup verifies an authenticated status before saving. Protect HA config entry storage and backups; masking the form does not encrypt storage. Never share keys or packet traces.
 
-**Import instead of typing (development checkout, not the 0.3.0 ZIP):** Use an existing owner or manager share from the Sesame app, not a device label or guest QR. Choose one input:
+**Import instead of typing (locks only):** Use an existing owner or manager share from the Sesame app, not a device label or guest QR. Choose one input:
 
 - Paste `ssm://UI?t=sk&sk=…&l=…&n=…` or its URL-decoded Base64 `sk` into the password field. Bare `sk` has no role marker; use only a known owner or manager export.
-- Or leave the password blank and upload a PNG screenshot cropped to one upright black-on-white QR with no surrounding text. Use a trusted connection to HA. The image must encode the complete share URL, not a raw key. The local reader supports single byte-mode QR versions 5–12, at least three pixels per module, 100–2048 pixels per side and 2 MiB maximum. Some central icons can be recovered; photos, damaged codes, JPEG exports and other layouts may fail. Retry with a fresh upload or copy the text with a trusted offline reader. Never open the link or use online QR tools.
+- Or leave the password blank and upload a PNG screenshot cropped to one upright black-on-white QR with no surrounding text. Use a trusted connection to HA. The image must encode the complete share URL, not a raw key. The local reader supports single byte-mode QR versions 5–12, at least three pixels per module, 100–2048 pixels per side and 2 MiB maximum. Some central icons can be recovered; photos, damaged codes, JPEG exports and other layouts may fail. The pinned Android share action can write JPEG bytes under a .png name; that export is rejected. Retry with a fresh cropped PNG screenshot or copy the text with a trusted offline reader. Never open the link or use online QR tools.
 
 Core's file selector stages the file before submission. The integration consumes submitted uploads through `process_uploaded_file` on an executor, including failed attempts. Unsubmitted files remain under Core's cleanup policy. Only one decode runs at a time. No external lookup, native barcode package or pip install on HAOS: the decoder uses Core's Pillow. `qrcode` is for tests only. Delete screenshots and clear the clipboard afterwards. Only the address, local secret and available model number are saved as entry data, never the image, link, shared name or UUID.
 
@@ -147,7 +147,7 @@ Core's file selector stages the file before submission. The integration consumes
 
 These are historical public app sources and independent synthetic fixtures (`tests/test_qr.py`), **not a verified current app export**. Actual app image styling, encoding and compatibility remain untested.
 
-**Read-only monitoring** is optional at setup and under Configure. It blocks new lock and unlock commands from the UI, services and automations before any command packet is made. Authentication still writes login packets; push updates continue. Changing the option takes effect without reconnecting and cannot undo a command already sent. This is an HA policy, not a limited-privilege key.
+**Read-only monitoring** is optional at setup and under Configure. It blocks calibration and new lock, unlock, auto-lock and clock commands from the UI, services and automations before any command packet is made. Authentication still writes login packets; push updates continue. Changing the option takes effect without reconnecting and cannot undo a command already sent. This is an HA policy, not a limited-privilege key.
 
 **Changing keys and repairs:** Use Reconfigure on the existing entry. Verification briefly interrupts monitoring, waits for exclusive access to the connection slot and refuses to interrupt a command. Failed checks leave the stored key untouched. A successful change reloads the same entry and preserves device, entity IDs and options. Two consecutive login authentication failures start HA reauthentication and pause retries during repair. A disconnect or timeout alone cannot prove a wrong key. Three consecutive non-authentication setup failures raise Bluetooth or protocol guidance in Repairs, cleared on recovery. If a changed key causes only silent disconnects, use Reconfigure directly.
 
