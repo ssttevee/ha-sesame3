@@ -3,7 +3,6 @@
 import re
 
 import voluptuous as vol
-from bleak.exc import BleakError
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers.selector import (
@@ -14,7 +13,7 @@ from homeassistant.helpers.selector import (
 from sesame_protocol import Client
 
 from . import DOMAIN
-from .ble import Link
+from .ble import TRANSPORT_ERRORS, Link
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
@@ -49,12 +48,13 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             elif not re.fullmatch("[a-fA-F0-9]{32}", secret):
                 errors["secret"] = "invalid_secret"
             else:
-                await self.async_set_unique_id(address)
+                # A pending Bluetooth card must not block manual setup.
+                await self.async_set_unique_id(address, raise_on_progress=False)
                 self._abort_if_unique_id_configured()
                 link = Link(Client(bytes.fromhex(secret)), lambda status: None)
                 try:
                     await link.open(self.hass, address)
-                except (BleakError, OSError):
+                except TRANSPORT_ERRORS:
                     errors["base"] = (
                         "invalid_auth" if link.invalid else "cannot_connect"
                     )

@@ -3,14 +3,13 @@
 import asyncio
 from collections.abc import Callable
 
-from bleak.exc import BleakError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from sesame_protocol import Client, Status
 
-from .ble import Link
+from .ble import TRANSPORT_ERRORS, Link
 
 DOMAIN = "sesame_ble"
 PLATFORMS = [Platform.LOCK, Platform.SENSOR]
@@ -38,7 +37,7 @@ class Sesame:
                 await self.link.open(hass, self.address)
                 delay = RETRY
                 await self.link.closed.wait()
-            except (BleakError, OSError):
+            except TRANSPORT_ERRORS:
                 pass
             finally:
                 await self.link.close()
@@ -51,7 +50,7 @@ class Sesame:
             raise HomeAssistantError("Sesame unavailable")
         try:
             await self.link.command(locked)
-        except (BleakError, OSError):
+        except TRANSPORT_ERRORS:
             raise HomeAssistantError(
                 "Sesame command unavailable or unconfirmed"
             ) from None

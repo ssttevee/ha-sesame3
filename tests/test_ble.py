@@ -24,11 +24,12 @@ class Peer:
         mac.update(token)
         self.key = mac.finalize()
         self.count = 0
-        self.tx = NS(uuid=WRITE)
-        self.rx = NS(uuid=NOTIFY)
+        self.tx = NS(uuid=WRITE, handle=0x0D)
+        self.rx = NS(uuid=NOTIFY, handle=0x0F)
         chars = [self.rx, self.tx]
         if duplicate:
-            chars.insert(0, NS(uuid=WRITE))
+            # BlueZ can enumerate the dead lower handle last.
+            chars.append(NS(uuid=WRITE, handle=0x0B))
         self.services = NS(get_service={SERVICE: NS(characteristics=chars)}.get)
         self.writes = []
         self.is_connected = True

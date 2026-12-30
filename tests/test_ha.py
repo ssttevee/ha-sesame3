@@ -5,13 +5,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from homeassistant import bootstrap, config_entries, loader
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from test_ble import ADDRESS, KEY, Peer
+from test_ble import ADDRESS, KEY, SERVICE, Peer
 
 DOMAIN = "sesame_ble"
 
@@ -69,6 +70,43 @@ class Runtime(IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["type"], "abort")
 
+    async def test_manual_with_pending_discovery(self):
+        from custom_components.sesame_ble import ble
+
+        info = NS(
+            address=ADDRESS,
+            connectable=True,
+            manufacturer_data={0x055A: b"\x05" + bytes(18)},
+        )
+        pending = await self.flow.async_init(
+            DOMAIN, context={"source": "bluetooth"}, data=info
+        )
+        self.assertEqual(pending["type"], "form")
+        peer = Peer()
+        self.enterContext(patch.object(ble, "establish_connection", peer.connect))
+        self.enterContext(patch.object(bluetooth, "async_ble_device_from_address"))
+        self.enterContext(
+            patch.object(self.hass.config_entries, "async_setup", return_value=True)
+        )
+        data = {"address": ADDRESS.lower(), "secret": KEY.hex()}
+        write = peer.write_gatt_char
+
+        async def login(*args, **kwargs):
+            await write(*args, **kwargs)
+            peer.status(2)
+
+        peer.write_gatt_char = login
+        result = await self.flow.async_init(
+            DOMAIN, context={"source": "user"}, data=data
+        )
+        self.assertEqual(result["type"], "create_entry", result.get("reason"))
+        self.assertEqual(result["result"].unique_id, ADDRESS)
+        duplicate = await self.flow.async_init(
+            DOMAIN, context={"source": "bluetooth"}, data=info
+        )
+        self.assertEqual(duplicate["reason"], "already_configured")
+        self.assertEqual(len(self.hass.config_entries.async_entries(DOMAIN)), 1)
+
     async def test_invalid_auth(self):
         from custom_components.sesame_ble import ble
 
@@ -90,15 +128,66 @@ class Runtime(IsolatedAsyncioTestCase):
         self.assertFalse(peer.is_connected)
         self.flow.async_abort(result["flow_id"])
 
-    async def test_runtime(self):
-        from unittest.mock import AsyncMock
+    async def test_setup_eof(self):
+        from custom_components.sesame_ble import ble
 
+        peer = Peer()
+        peer.start_notify = AsyncMock(side_effect=EOFError)
+        self.enterContext(patch.object(ble, "establish_connection", peer.connect))
+        self.enterContext(patch.object(bluetooth, "async_ble_device_from_address"))
+        result = await self.flow.async_init(
+            DOMAIN,
+            context={"source": "user"},
+            data={"address": ADDRESS, "secret": KEY.hex()},
+        )
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
+        self.assertFalse(peer.is_connected)
+        self.flow.async_abort(result["flow_id"])
+
+    async def test_eof_recovery(self):
+        from custom_components.sesame_ble import Sesame, ble
+
+        broken, active, recovered = Peer(), Peer(b"NEXT"), Peer(b"LAST")
+        broken.write_gatt_char = AsyncMock(side_effect=EOFError)
+        active.disconnect = AsyncMock(side_effect=EOFError)
+        peers = iter([broken, active, recovered])
+
+        async def connect(*args, **kwargs):
+            return await next(peers).connect(*args, **kwargs)
+
+        self.enterContext(patch.object(ble, "establish_connection", connect))
+        self.enterContext(patch.object(bluetooth, "async_ble_device_from_address"))
+        self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.01))
+        lock = Sesame(ADDRESS, KEY.hex())
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(lock.run(self.hass))
+            await asyncio.wait_for(active.login.wait(), 1)
+            self.assertFalse(broken.is_connected)
+            active.status(4)
+            await asyncio.sleep(0)
+            self.assertFalse(lock.status.locked)
+            active.write_gatt_char = AsyncMock(side_effect=EOFError)
+            with self.assertRaises(HomeAssistantError):
+                await lock.command(True)
+            self.assertIsNone(lock.status)
+            await asyncio.wait_for(recovered.login.wait(), 1)
+            active.disconnect.assert_awaited_once()
+            self.assertIsNone(lock.status)
+            recovered.status(4)
+            await asyncio.sleep(0)
+            self.assertFalse(lock.status.locked)
+            active.write_gatt_char.assert_awaited_once()
+            self.assertEqual(len(recovered.writes), 1)
+            task.cancel()
+
+    async def test_runtime(self):
         import bleak
         import bleak_retry_connector
-        from homeassistant.exceptions import HomeAssistantError
 
         hass = self.hass
         probe, host, proxy = Peer(), Peer(b"HOST"), Peer(b"PROX", duplicate=True)
+        # Exercise the opposite duplicate order from the transport tests.
+        proxy.services.get_service(SERVICE).characteristics.reverse()
         routes = []
 
         def wrapper(device, disconnected_callback, **kwargs):

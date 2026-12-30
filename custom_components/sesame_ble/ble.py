@@ -19,6 +19,8 @@ NOTIFY = "16860003-a5ae-9856-b6d3-dbb4c676993e"
 LOGIN_TIMEOUT = 30
 COMMAND_TIMEOUT = 15
 FRAGMENT_TIMEOUT = 5
+# A closed D-Bus socket can surface as EOFError outside establish_connection.
+TRANSPORT_ERRORS = (BleakError, OSError, EOFError)
 
 
 class Link:
@@ -64,8 +66,9 @@ class Link:
             service = self.device.services.get_service(SERVICE)
             if service is None:
                 raise ConnectionError
-            # Last write object wins: some firmware has a dead first duplicate.
-            chars = {char.uuid: char for char in service.characteristics}
+            # BlueZ enumeration is unordered. The first write handle can be dead.
+            ordered = sorted(service.characteristics, key=lambda char: char.handle)
+            chars = {char.uuid: char for char in ordered}
             if WRITE not in chars or NOTIFY not in chars:
                 raise ConnectionError
             self.tx = chars[WRITE]
@@ -181,6 +184,6 @@ class Link:
     async def close(self) -> None:
         self.invalidate()
         if self.device:
-            with suppress(BleakError, OSError):
+            with suppress(*TRANSPORT_ERRORS):
                 async with asyncio.timeout(5):
                     await self.device.disconnect()
