@@ -3,19 +3,27 @@
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
+from time import time
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from sesame_protocol import Client, Settings, Status
+from sesame_protocol import AUTO_LOCK_SECONDS, Client, Settings, Status
 
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
 
 DOMAIN = "sesame_ble"
 READ_ONLY = "read_only"
-PLATFORMS = [Platform.LOCK, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
+PLATFORMS = [
+    Platform.LOCK,
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.EVENT,
+    Platform.SELECT,
+    Platform.BUTTON,
+]
 RETRY = 5
 
 
@@ -27,6 +35,7 @@ class Sesame:
         self.protocol = Client(bytes.fromhex(secret))
         self.status: Status | None = None
         self.listeners: set[Callable[[], None]] = set()
+        self.settings_listeners: set[Callable[[], None]] = set()
         self.command_listeners: set[Callable[[bool], None]] = set()
         self.link: Link | None = None
         self.session_start: datetime | None = None
@@ -57,12 +66,16 @@ class Sesame:
         for listener in tuple(self.listeners):
             listener()
 
+    def _notify_settings(self) -> None:
+        for listener in tuple(self.settings_listeners):
+            listener()
+
     async def run(self, hass: HomeAssistant) -> None:
         delay = RETRY
         auth_errors = failures = 0
         while True:
             async with self.slot:
-                self.link = Link(self.protocol, self.publish)
+                self.link = Link(self.protocol, self.publish, self._notify_settings)
                 try:
                     await self.link.open(hass, self.address)
                     delay = RETRY
@@ -110,14 +123,37 @@ class Sesame:
                 await asyncio.sleep(60)
             delay = min(delay * 2, 60)
 
-    async def command(self, locked: bool) -> None:
+    def _writable_link(self) -> Link:
         # Read the current policy at dispatch, without waiting for a reload.
         if self.entry and self.entry.options.get(READ_ONLY, False):
             raise HomeAssistantError("Sesame is in read-only mode")
         if not self.link:
             raise HomeAssistantError("Sesame unavailable")
+        return self.link
+
+    async def set_auto_lock(self, seconds: int) -> None:
+        link = self._writable_link()
+        settings = self.protocol.settings
+        if settings is None or settings.auto_lock_seconds not in AUTO_LOCK_SECONDS:
+            raise HomeAssistantError("Unknown Sesame auto-lock setting")
         try:
-            await self.link.command(locked)
+            await link.set_auto_lock(seconds)
+        except TRANSPORT_ERRORS:
+            raise HomeAssistantError("Sesame auto-lock change unconfirmed") from None
+
+    async def sync_clock(self) -> None:
+        link = self._writable_link()
+        epoch = int(time())
+        if not 0 <= epoch < 2**32:
+            raise HomeAssistantError("Host time outside Sesame clock range")
+        try:
+            await link.set_time(epoch)
+        except TRANSPORT_ERRORS:
+            raise HomeAssistantError("Sesame clock sync unconfirmed") from None
+
+    async def command(self, locked: bool) -> None:
+        try:
+            await self._writable_link().command(locked)
         except MechanicalError as err:
             self.last_failure = err.reason
             raise HomeAssistantError(str(err)) from None

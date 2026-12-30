@@ -1,6 +1,8 @@
 {
   "title": "Sesame BLE",
   "entity": {
+    "select": {"auto_lock": {"name": "Auto-lock delay (seconds)", "state": {"off": "Off"}}},
+    "button": {"sync_clock": {"name": "Sync clock"}},
     "event": {
       "ha_command": {
         "name": "Home Assistant command",
@@ -32,7 +34,7 @@
     "step": {
       "init": {
         "title": "Lock control",
-        "description": "Read-only blocks new commands and calibration. Save policy changes separately. For calibration, keep the door open, disable auto-lock and pause automations first. No motor command will be sent.",
+        "description": "Read-only blocks new lock, unlock, auto-lock, clock and calibration commands, not commands already sent. Save policy changes separately. For calibration, keep the door open, disable auto-lock and pause automations first. No motor command will be sent.",
         "data": {"read_only": "Read-only monitoring", "calibrate": "Calibrate or replace lock positions"}
       },
       "capture_locked": {
