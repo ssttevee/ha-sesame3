@@ -37,7 +37,9 @@ if __name__ == "__main__":
     if find_spec("sesame_protocol") is not None:
         raise SystemExit("Top-level protocol importable")
     print(f"Core {core}, no top-level protocol", flush=True)
-    suite = unittest.defaultTestLoader.loadTestsFromNames(["test_ble", "test_ha"])
+    suite = unittest.defaultTestLoader.loadTestsFromNames(
+        ["test_ble", "test_ha", "test_motion"]
+    )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful() or result.skipped or result.testsRun != 21:
         raise SystemExit("Expected all 21 tests to pass")

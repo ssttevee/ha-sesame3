@@ -12,7 +12,7 @@ from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
-from sesame_protocol import Client, ProtocolError, Reply, Status
+from sesame_protocol import Client, ProtocolError, Reply, Settings, Status
 
 SERVICE = "0000fd81-0000-1000-8000-00805f9b34fb"
 WRITE = "16860002-a5ae-9856-b6d3-dbb4c676993e"
@@ -54,7 +54,9 @@ class MechanicalError(ConnectionError):
 
 
 class Link:
-    def __init__(self, protocol: Client, publish: Callable[[Status | None], None]):
+    def __init__(
+        self, protocol: Client, publish: Callable[[Status | Settings | None], None]
+    ):
         self.protocol = protocol
         self.publish = publish
         self.device: bleak.BleakClient | None = None
@@ -66,6 +68,8 @@ class Link:
         self._partial: asyncio.TimerHandle | None = None
         self.invalid = False
         self._pending: asyncio.Event | None = None
+        self._intent: bool | None = None
+        self.moving_to_locked: bool | None = None
         self._accepted = False
         self._position: bool | None = None
         self.failure: Failure | None = None
@@ -128,6 +132,7 @@ class Link:
         if not self._online or self._pending or not self.protocol.ready:
             raise ConnectionError
         self._pending = asyncio.Event()
+        self._intent = locked
         self._accepted = False
         self._position = None
         self._mechanical_error = None
@@ -163,6 +168,33 @@ class Link:
             raise
         finally:
             self._pending = None
+            self._intent = None
+            self.moving_to_locked = None
+
+    def _motion(self, previous: Status | None, current: Status) -> bool | None:
+        """Require observed progress, not just a command or retained target."""
+        settings = self.protocol.settings
+        if (
+            self._intent is None
+            or self._mechanical_error
+            or not settings
+            or not previous
+            or current.stopped
+            or current.motor_critical
+            or current.clutch_failed
+            or current.in_lock_range
+            or current.in_unlock_range
+        ):
+            return None
+        start, end = settings.unlock_position, settings.lock_position
+        if not self._intent:
+            start, end = end, start
+        if current.target == end and (
+            start <= previous.position < current.position < end
+            or start >= previous.position > current.position > end
+        ):
+            return self._intent
+        return None
 
     def _check(self) -> None:
         if self.closed.is_set() or not self.device or not self.device.is_connected:
@@ -189,6 +221,7 @@ class Link:
         if self.closed.is_set():
             return
         try:
+            previous = self.protocol.status
             result = self.protocol.feed(bytes(data))
         except ProtocolError:
             self.invalid = True
@@ -206,6 +239,7 @@ class Link:
         if isinstance(result.event, Status):
             self._fresh.set()
             if self._online:
+                self.moving_to_locked = self._motion(previous, result.event)
                 self.publish(result.event)
             if self._pending:
                 # Multiple notifications may arrive before command() resumes.
@@ -215,6 +249,10 @@ class Link:
                     self._mechanical_error = Failure.CLUTCH
                 self._position = result.event.locked
                 self._pending.set()
+        elif isinstance(result.event, Settings) and self.moving_to_locked is not None:
+            # Do not evaluate an old position against a new calibration.
+            self.moving_to_locked = None
+            self.publish(result.event)
         elif isinstance(result.event, Reply) and self._pending:
             if result.event.result:
                 self.invalidate(Failure.REJECTED)
@@ -240,6 +278,7 @@ class Link:
             self._writing.reschedule(0)
         self._online = False
         if self._pending:
+            self.moving_to_locked = None
             self._pending.set()
         self._challenge.set()
         self._fresh.set()
