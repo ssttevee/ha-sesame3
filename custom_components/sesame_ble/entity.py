@@ -10,10 +10,12 @@ class SesameEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
 
-    def __init__(self, entry: SesameEntry):
+    def __init__(self, entry: SesameEntry, key: str | None = None):
         self.sesame = entry.runtime_data
         address = self.sesame.address
-        self._attr_unique_id = address
+        self._attr_unique_id = f"{address}_{key}" if key else address
+        if key:
+            self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, address)},
             connections={(CONNECTION_BLUETOOTH, address)},

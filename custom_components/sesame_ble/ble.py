@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import suppress
+from enum import StrEnum
 
 import bleak
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -23,8 +24,32 @@ FRAGMENT_TIMEOUT = 5
 TRANSPORT_ERRORS = (BleakError, OSError, EOFError)
 
 
+class Failure(StrEnum):
+    """Only fixed categories may cross into diagnostics."""
+
+    NO_ROUTE = "no_connectable_device"
+    CONNECT = "connection_transport"
+    TIMEOUT = "connection_timeout"
+    PROTOCOL = "authentication_or_protocol"
+    FRAGMENT = "fragment_timeout"
+    DISCONNECTED = "disconnected"
+    REJECTED = "command_rejected"
+    COMMAND_TIMEOUT = "command_timeout"
+    COMMAND_TRANSPORT = "command_transport"
+    MOTOR = "motor_fault"
+    CLUTCH = "clutch_flag"
+
+
 class MechanicalError(ConnectionError):
     """An authenticated mechanical indication prevented confirmation."""
+
+    def __init__(self, reason: Failure):
+        self.reason = reason
+        super().__init__(
+            "Sesame reported a motor fault"
+            if reason is Failure.MOTOR
+            else "Sesame command unconfirmed: clutch flag set"
+        )
 
 
 class Link:
@@ -42,7 +67,8 @@ class Link:
         self._pending: asyncio.Event | None = None
         self._accepted = False
         self._position: bool | None = None
-        self._mechanical_error: str | None = None
+        self.failure: Failure | None = None
+        self._mechanical_error: Failure | None = None
         self._writing: asyncio.Timeout | None = None
         self._online = False
 
@@ -52,6 +78,7 @@ class Link:
                 hass, address, connectable=True
             )
             if current is None:
+                self.invalidate(Failure.NO_ROUTE)
                 raise ConnectionError
             return current
 
@@ -111,8 +138,12 @@ class Link:
             if not self._accepted:
                 self.invalidate()
             raise
-        except TRANSPORT_ERRORS:
-            self.invalidate()
+        except TRANSPORT_ERRORS as err:
+            self.invalidate(
+                Failure.COMMAND_TIMEOUT
+                if isinstance(err, TimeoutError)
+                else Failure.COMMAND_TRANSPORT
+            )
             if self._mechanical_error:
                 raise MechanicalError(self._mechanical_error) from None
             raise
@@ -150,13 +181,13 @@ class Link:
             result = self.protocol.feed(bytes(data))
         except ProtocolError:
             self.invalid = True
-            self.invalidate()
+            self.invalidate(Failure.PROTOCOL)
             return
         if data[0] >> 1:
             self._cancel_partial()
         elif self._partial is None:
             self._partial = asyncio.get_running_loop().call_later(
-                FRAGMENT_TIMEOUT, self.invalidate
+                FRAGMENT_TIMEOUT, self.invalidate, Failure.FRAGMENT
             )
         if result.writes:
             self._login = result.writes
@@ -168,16 +199,14 @@ class Link:
             if self._pending:
                 # Multiple notifications may arrive before command() resumes.
                 if result.event.motor_critical:
-                    self._mechanical_error = "Sesame reported a motor fault"
+                    self._mechanical_error = Failure.MOTOR
                 elif result.event.clutch_failed and not self._mechanical_error:
-                    self._mechanical_error = (
-                        "Sesame command unconfirmed: clutch flag set"
-                    )
+                    self._mechanical_error = Failure.CLUTCH
                 self._position = result.event.locked
                 self._pending.set()
         elif isinstance(result.event, Reply) and self._pending:
             if result.event.result:
-                self.invalidate()
+                self.invalidate(Failure.REJECTED)
                 return
             self._accepted = True
             self._pending.set()
@@ -189,11 +218,12 @@ class Link:
 
     def _disconnected(self, device: bleak.BleakClient) -> None:
         if self.device is None or self.device is device:
-            self.invalidate()
+            self.invalidate(Failure.DISCONNECTED)
 
-    def invalidate(self) -> None:
+    def invalidate(self, failure: Failure | None = None) -> None:
         if self.closed.is_set():
             return
+        self.failure = failure
         self.closed.set()
         if self._writing and not self._writing.expired():
             self._writing.reschedule(0)

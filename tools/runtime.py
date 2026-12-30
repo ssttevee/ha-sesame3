@@ -39,8 +39,8 @@ if __name__ == "__main__":
     print(f"Core {core}, no top-level protocol", flush=True)
     suite = unittest.defaultTestLoader.loadTestsFromNames(["test_ble", "test_ha"])
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful() or result.skipped or result.testsRun != 18:
-        raise SystemExit("Expected all 18 approved tests to pass")
+    if not result.wasSuccessful() or result.skipped or result.testsRun != 20:
+        raise SystemExit("Expected all 20 tests to pass")
     module = sys.modules["custom_components.sesame_ble._vendor.sesame_protocol"]
     expected = Path("custom_components/sesame_ble/_vendor/sesame_protocol/__init__.py")
     if not expected.samefile(module.__file__) or "sesame_protocol" in sys.modules:

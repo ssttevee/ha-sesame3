@@ -1,11 +1,13 @@
-"""Battery estimate from each status push."""
+"""Battery estimate and opt-in BLE diagnostics."""
+
+from datetime import datetime
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfElectricPotential
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -20,7 +22,17 @@ async def async_setup_entry(
     entry: SesameEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([Battery(entry)])
+    async_add_entities(
+        [
+            Battery(entry),
+            CellVoltage(entry, "cell_voltage"),
+            Position(entry, "position"),
+            SessionUptime(entry, "session_uptime"),
+            Source(entry, "source"),
+            Reconnects(entry, "reconnects"),
+            LastStatus(entry, "last_status"),
+        ]
+    )
 
 
 class Battery(SesameEntity, SensorEntity):
@@ -38,3 +50,70 @@ class Battery(SesameEntity, SensorEntity):
     def native_value(self) -> int | None:
         status = self.sesame.status
         return status.battery_percent if status else None
+
+
+class Diagnostic(SesameEntity, SensorEntity):
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+
+class CellVoltage(Diagnostic):
+    _attr_device_class = SensorDeviceClass.VOLTAGE
+    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 3
+
+    @property
+    def native_value(self) -> float | None:
+        status = self.sesame.status
+        return status.battery_mv / 1000 if status else None
+
+
+class Position(Diagnostic):
+    @property
+    def native_value(self) -> int | None:
+        status = self.sesame.status
+        return status.position if status else None
+
+
+class SessionUptime(Diagnostic):
+    # UPTIME suppresses real reconnects within its drift tolerance.
+    # A timestamp gives relative uptime without a timer or polling.
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.sesame.session_start
+
+
+class Source(Diagnostic):
+    @property
+    def native_value(self) -> str | None:
+        # Core 2026.12.2: HaBleakClientWrapper._track records the actual
+        # connected scanner. Never substitute a discovery or resolver source.
+        link = self.sesame.link
+        scanner = getattr(link.device, "_connected_scanner", None) if link else None
+        source = getattr(scanner, "source", None)
+        return source if isinstance(source, str) and source else None
+
+
+class History(Diagnostic):
+    """Entry-local history remains useful during backoff."""
+
+    @property
+    def available(self) -> bool:
+        return True
+
+
+class Reconnects(History):
+    @property
+    def native_value(self) -> int:
+        return self.sesame.reconnects
+
+
+class LastStatus(History):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.sesame.last_status

@@ -1,5 +1,19 @@
 {
   "title": "Sesame BLE",
+  "entity": {
+    "sensor": {
+      "cell_voltage": {"name": "Battery cell voltage"},
+      "position": {"name": "Mechanical position"},
+      "session_uptime": {"name": "Session uptime"},
+      "source": {"name": "Connected Bluetooth source"},
+      "reconnects": {"name": "Reconnects"},
+      "last_status": {"name": "Last authenticated status"}
+    },
+    "binary_sensor": {
+      "low_battery": {"name": "Low battery"},
+      "motor_fault": {"name": "Motor fault"}
+    }
+  },
   "config": {
     "flow_title": "Sesame {address}",
     "step": {

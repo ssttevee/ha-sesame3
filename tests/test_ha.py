@@ -1,7 +1,10 @@
 """Real Core config entries, flows, entities, services; simulated Bluetooth boundary."""
 
 import asyncio
+import json
+from datetime import datetime, timedelta
 from pathlib import Path
+from struct import pack
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
@@ -163,6 +166,7 @@ class Runtime(IsolatedAsyncioTestCase):
             task = group.create_task(lock.run(self.hass))
             await asyncio.wait_for(active.login.wait(), 1)
             self.assertFalse(broken.is_connected)
+            self.assertEqual(lock.last_failure, "connection_transport")
             active.status(4)
             await asyncio.sleep(0)
             self.assertFalse(lock.status.locked)
@@ -179,6 +183,177 @@ class Runtime(IsolatedAsyncioTestCase):
             active.write_gatt_char.assert_awaited_once()
             self.assertEqual(len(recovered.writes), 1)
             task.cancel()
+
+    async def test_download_privacy(self):
+        from custom_components.sesame_ble import Sesame, ble
+
+        integration = await loader.async_get_integration(self.hass, DOMAIN)
+        self.assertTrue(integration.platforms_exists(["diagnostics"]))
+        platform = await integration.async_get_platform("diagnostics")
+        runtime = Sesame(ADDRESS, KEY.hex())
+        entry = NS(
+            runtime_data=runtime,
+            title="private title",
+            data={"secret": KEY.hex(), "address": ADDRESS},
+        )
+
+        async def download():
+            report = await platform.async_get_config_entry_diagnostics(self.hass, entry)
+            encoded = json.dumps(report)
+            for private in (
+                KEY.hex(),
+                ADDRESS,
+                entry.title,
+                "proxy-private",
+                "backend-private",
+                "ABCD",
+            ):
+                self.assertNotIn(private, encoded)
+            return report
+
+        self.assertIsNone((await download())["last_failure"])
+        peer = Peer()
+        peer._connected_scanner = NS(source="proxy-private")
+        self.enterContext(patch.object(ble, "establish_connection", peer.connect))
+        self.enterContext(patch.object(bluetooth, "async_ble_device_from_address"))
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(runtime.run(self.hass))
+            await asyncio.wait_for(peer.login.wait(), 1)
+            peer.status(0x2A)
+            await asyncio.sleep(0)
+            self.assertEqual(
+                await download(),
+                {
+                    "connected": True,
+                    "reconnects": 0,
+                    "last_failure": None,
+                    "cell_mv": 2800,
+                    "low_battery": True,
+                    "motor_fault": True,
+                },
+            )
+            peer.write_gatt_char = AsyncMock(side_effect=EOFError("backend-private"))
+            with self.assertRaises(HomeAssistantError):
+                await runtime.command(False)
+            self.assertEqual(
+                await download(),
+                {
+                    "connected": False,
+                    "reconnects": 0,
+                    "last_failure": "command_transport",
+                    "cell_mv": None,
+                    "low_battery": None,
+                    "motor_fault": None,
+                },
+            )
+            task.cancel()
+        self.assertEqual(
+            await platform.async_get_config_entry_diagnostics(self.hass, NS()),
+            {"loaded": False},
+        )
+
+    async def test_optional_sensors(self):
+        from custom_components.sesame_ble import ble
+
+        hass = self.hass
+        probe, initial, host, proxy = (
+            Peer(),
+            Peer(b"INIT"),
+            Peer(b"HOST"),
+            Peer(b"PROX"),
+        )
+        proxy._connected_scanner = NS(source="11:22:33:44:55:66")
+        peers = iter([probe, initial, host, proxy])
+
+        async def connect(*args, **kwargs):
+            return await next(peers).connect(*args, **kwargs)
+
+        self.enterContext(patch.object(ble, "establish_connection", connect))
+        self.enterContext(
+            patch.object(
+                bluetooth,
+                "async_ble_device_from_address",
+                return_value=NS(source="not-the-route"),
+            )
+        )
+        self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.01))
+        setup = asyncio.create_task(
+            self.flow.async_init(
+                DOMAIN,
+                context={"source": "user"},
+                data={"address": ADDRESS, "secret": KEY.hex()},
+            )
+        )
+        await asyncio.wait_for(probe.login.wait(), 1)
+        probe.status(2)
+        entry = (await setup)["result"]
+        await hass.async_block_till_done()
+        await asyncio.wait_for(initial.login.wait(), 1)
+        registry = er.async_get(hass)
+        ids = {}
+        for key in (
+            "cell_voltage",
+            "position",
+            "session_uptime",
+            "reconnects",
+            "source",
+            "last_status",
+        ):
+            entity_id = registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{ADDRESS}_{key}"
+            )
+            self.assertIsNotNone(entity_id, key)
+            item = registry.async_get(entity_id)
+            self.assertEqual(item.disabled_by, er.RegistryEntryDisabler.INTEGRATION)
+            self.assertEqual(item.entity_category, "diagnostic")
+            self.assertIsNone(hass.states.get(entity_id))
+            ids[key] = entity_id
+            registry.async_update_entity(entity_id, disabled_by=None)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await asyncio.wait_for(host.login.wait(), 1)
+        runtime = entry.runtime_data
+
+        def state(key):
+            return hass.states.get(ids[key]).state
+
+        self.assertEqual(state("session_uptime"), "unavailable")
+        host.send(pack("<BBHhhB", 8, 81, 2789, -32768, -123, 4))
+        await asyncio.sleep(0)
+        self.assertEqual(float(state("cell_voltage")), 2.789)
+        self.assertEqual(
+            hass.states.get(ids["cell_voltage"]).attributes["unit_of_measurement"], "V"
+        )
+        self.assertEqual(state("position"), "-123")
+        self.assertEqual(state("source"), "unknown")
+        self.assertEqual(state("reconnects"), "0")
+        started = state("session_uptime")
+        self.assertIsNotNone(datetime.fromisoformat(started).tzinfo)
+        host.status(2)
+        self.assertEqual(state("session_uptime"), started)
+        self.assertEqual(state("position"), "0")
+        last = state("last_status")
+        self.assertIsNotNone(datetime.fromisoformat(last).tzinfo)
+        host.drop()
+        await asyncio.wait_for(proxy.login.wait(), 1)
+        host.status(4)
+        for key in ("position", "cell_voltage", "source", "session_uptime"):
+            self.assertEqual(state(key), "unavailable")
+        self.assertEqual(state("last_status"), last)
+        self.assertEqual(state("reconnects"), "0")
+        restart = datetime.fromisoformat(started) + timedelta(seconds=10)
+        with patch("custom_components.sesame_ble.datetime") as clock:
+            clock.now.return_value = restart
+            proxy.status(2)
+            await asyncio.sleep(0)
+        self.assertEqual(datetime.fromisoformat(state("session_uptime")), restart)
+        self.assertEqual(datetime.fromisoformat(state("last_status")), restart)
+        self.assertEqual(state("source"), proxy._connected_scanner.source)
+        self.assertEqual(runtime.last_failure, "disconnected")
+        self.assertEqual(state("reconnects"), "1")
+        self.assertEqual([len(peer.writes) for peer in (host, proxy)], [1, 1])
+        self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
+        self.assertFalse(runtime.listeners)
+        self.assertFalse(proxy.is_connected)
 
     async def test_runtime(self):
         import bleak
@@ -234,18 +409,33 @@ class Runtime(IsolatedAsyncioTestCase):
             registry.async_get(lock).device_id, registry.async_get(battery).device_id
         )
 
-        def states():
-            return [hass.states.get(k).state for k in (lock, battery)]
+        for entity in (lock, battery):
+            self.assertEqual(registry.async_get(entity).unique_id, ADDRESS)
+        alerts = [
+            registry.async_get_entity_id("binary_sensor", DOMAIN, f"{ADDRESS}_{key}")
+            for key in ("low_battery", "motor_fault")
+        ]
+        for alert, kind in zip(alerts, ("battery", "problem"), strict=True):
+            self.assertIsNotNone(alert)
+            self.assertEqual(
+                registry.async_get(alert).device_id, registry.async_get(lock).device_id
+            )
+            self.assertEqual(hass.states.get(alert).attributes["device_class"], kind)
 
-        offline = ["unavailable"] * 2
+        def states():
+            return [hass.states.get(k).state for k in (lock, battery, *alerts)]
+
+        offline = ["unavailable"] * 4
         self.assertEqual(states(), offline)
         host.status(2)
         await asyncio.sleep(0)
-        self.assertEqual(states(), ["locked", "50"])
+        self.assertEqual(states(), ["locked", "50", "off", "off"])
+        host.status(0x22)
+        self.assertEqual(states(), ["locked", "50", "on", "off"])
         host.status(6)
-        self.assertEqual(states(), ["unknown", "50"])
+        self.assertEqual(states(), ["unknown", "50", "off", "off"])
         host.status(4)
-        self.assertEqual(states(), ["unlocked", "50"])
+        self.assertEqual(states(), ["unlocked", "50", "off", "off"])
         result = await self.flow.async_init(
             DOMAIN, context={"source": "user"}, data=data
         )
@@ -266,7 +456,7 @@ class Runtime(IsolatedAsyncioTestCase):
         self.assertEqual(states(), offline)
         proxy.status(4)
         await asyncio.sleep(0)
-        self.assertEqual(states(), ["unlocked", "50"])
+        self.assertEqual(states(), ["unlocked", "50", "off", "off"])
         self.assertEqual(routes, [probe, host, proxy])
         for device in routes:
             device.connect.assert_awaited_once()
@@ -284,11 +474,13 @@ class Runtime(IsolatedAsyncioTestCase):
         proxy.status(0x2A)
         with self.assertRaisesRegex(HomeAssistantError, "motor fault"):
             await action
-        self.assertEqual(states(), ["locked", "50"])
+        self.assertEqual(states(), ["locked", "50", "on", "on"])
         self.assertTrue(hass.states.get(lock).attributes["motor_critical"])
+        self.assertEqual(entry.runtime_data.last_failure, "motor_fault")
         self.assertFalse(hass.states.get(lock).attributes["clutch_failed"])
         self.assertTrue(hass.states.get(battery).attributes["low_battery"])
         proxy.status(0x03)
+        self.assertEqual(states(), ["locked", "50", "off", "off"])
         self.assertTrue(hass.states.get(lock).attributes["clutch_failed"])
         self.assertFalse(hass.states.get(lock).attributes["motor_critical"])
         self.assertFalse(hass.states.get(battery).attributes["low_battery"])

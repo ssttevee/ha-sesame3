@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -9,10 +10,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from sesame_protocol import Client, Status
 
-from .ble import TRANSPORT_ERRORS, Link, MechanicalError
+from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
 
 DOMAIN = "sesame_ble"
-PLATFORMS = [Platform.LOCK, Platform.SENSOR]
+PLATFORMS = [Platform.LOCK, Platform.SENSOR, Platform.BINARY_SENSOR]
 RETRY = 5
 
 
@@ -23,8 +24,23 @@ class Sesame:
         self.status: Status | None = None
         self.listeners: set[Callable[[], None]] = set()
         self.link: Link | None = None
+        self.session_start: datetime | None = None
+        self.last_status: datetime | None = None
+        self.reconnects = 0
+        self.last_failure: Failure | None = None
 
     def publish(self, status: Status | None) -> None:
+        if status is None:
+            self.session_start = None
+            if self.link and self.link.failure:
+                self.last_failure = self.link.failure
+        else:
+            now = datetime.now(UTC)
+            if self.session_start is None:
+                if self.last_status is not None:
+                    self.reconnects += 1
+                self.session_start = now
+            self.last_status = now
         self.status = status
         for listener in tuple(self.listeners):
             listener()
@@ -37,8 +53,12 @@ class Sesame:
                 await self.link.open(hass, self.address)
                 delay = RETRY
                 await self.link.closed.wait()
-            except TRANSPORT_ERRORS:
-                pass
+            except TRANSPORT_ERRORS as err:
+                self.link.invalidate(
+                    Failure.TIMEOUT
+                    if isinstance(err, TimeoutError)
+                    else Failure.CONNECT
+                )
             finally:
                 await self.link.close()
                 self.link = None
@@ -51,6 +71,7 @@ class Sesame:
         try:
             await self.link.command(locked)
         except MechanicalError as err:
+            self.last_failure = err.reason
             raise HomeAssistantError(str(err)) from None
         except TRANSPORT_ERRORS:
             raise HomeAssistantError(

@@ -208,12 +208,14 @@ class Transport(IsolatedAsyncioTestCase):
         with patch.object(self.ble, "FRAGMENT_TIMEOUT", 0.01):
             self.peer.notify(b"\x01x")
             await asyncio.wait_for(self.link.closed.wait(), 1)
+        self.assertEqual(self.link.failure, "fragment_timeout")
         self.assertIsNone(self.changes[-1])
 
     async def test_rejected(self):
         task = await self.start_command()
         self.peer.status(2)
         self.peer.send(bytes([7, 82, 1]))
+        self.assertEqual(self.link.failure, "command_rejected")
         with self.assertRaises(ConnectionError):
             await task
         self.assertIsNone(self.changes[-1])
@@ -224,6 +226,7 @@ class Transport(IsolatedAsyncioTestCase):
             self.peer.send(bytes([7, 82, 0]))
             with self.assertRaises(TimeoutError):
                 await task
+        self.assertEqual(self.link.failure, "command_timeout")
         self.assertIsNone(self.changes[-1])
         self.assertEqual(len(self.peer.writes), 2)
 
