@@ -12,7 +12,15 @@ from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
-from sesame_protocol import Client, ProtocolError, Reply, Settings, Status
+from sesame_protocol import (
+    Client,
+    ProtocolError,
+    Reply,
+    Settings,
+    Status,
+    TouchClient,
+    TouchStatus,
+)
 
 SERVICE = "0000fd81-0000-1000-8000-00805f9b34fb"
 WRITE = "16860002-a5ae-9856-b6d3-dbb4c676993e"
@@ -56,7 +64,9 @@ class MechanicalError(ConnectionError):
 
 class Link:
     def __init__(
-        self, protocol: Client, publish: Callable[[Status | Settings | None], None]
+        self,
+        protocol: Client | TouchClient,
+        publish: Callable[[Status | TouchStatus | Settings | None], None],
     ):
         self.protocol = protocol
         self.publish = publish
@@ -133,7 +143,12 @@ class Link:
 
     async def command(self, locked: bool) -> None:
         # Reject overlap rather than queueing intent across a disconnect.
-        if not self._online or self._pending or not self.protocol.ready:
+        if (
+            isinstance(self.protocol, TouchClient)
+            or not self._online
+            or self._pending
+            or not self.protocol.ready
+        ):
             raise ConnectionError
         self._pending = asyncio.Event()
         self._intent = locked
@@ -244,7 +259,11 @@ class Link:
         if result.writes:
             self._login = result.writes
             self._challenge.set()
-        if isinstance(result.event, Status):
+        if isinstance(result.event, TouchStatus):
+            self._fresh.set()
+            if self._online:
+                self.publish(result.event)
+        elif isinstance(result.event, Status):
             self._fresh.set()
             if self._online:
                 self.moving_to_locked = self._motion(previous, result.event)

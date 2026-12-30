@@ -16,6 +16,9 @@
       }
     },
     "sensor": {
+      "cards": {"name": "Registered cards"},
+      "fingerprints": {"name": "Registered fingerprints"},
+      "passcodes": {"name": "Registered passcodes"},
       "cell_voltage": {"name": "Battery cell voltage"},
       "position": {"name": "Mechanical position"},
       "session_uptime": {"name": "Session uptime"},
@@ -29,6 +32,7 @@
     }
   },
   "options": {
+    "abort": {"touch_read_only": "Touch hardware UNTESTED. Monitoring is always read-only. Use the manufacturer app to manage credentials."},
     "step": {
       "init": {
         "title": "Lock control",
@@ -51,9 +55,9 @@
     "flow_title": "Sesame {address}",
     "step": {
       "user": {
-        "title": "Connect an existing Sesame lock",
+        "title": "Connect an existing Sesame device",
         "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret, or paste the owner or manager QR text (ssm://UI share URL or its decoded sk field). Verification requires Bluetooth. Read-only blocks lock and unlock commands.",
-        "data": {"address": "Bluetooth address", "secret": "Local secret or share text", "read_only": "Read-only monitoring"}
+        "data": {"address": "Bluetooth address", "secret": "Local secret or share text", "touch": "Confirm Touch monitoring at this address (hardware UNTESTED, always read-only, hex secret only; never enter a PIN)", "read_only": "Read-only monitoring"}
       },
       "reauth_confirm": {
         "title": "Verify the local key",
@@ -72,7 +76,8 @@
       "invalid_share": "Use a Sesame 5 family owner or manager key, not a guest link.",
       "wrong_lock": "The model or device ID does not match this lock. Check the selected address and share.",
       "missing_advertisement": "No matching Bluetooth advertisement to check the share. Move closer or use the hexadecimal secret.",
-      "unsupported_model": "Select a Sesame 5, 5 Pro or 5 US.",
+      "touch_required": "No matching Touch advertisement. Check the address and Bluetooth range.",
+      "unsupported_model": "Select a Sesame 5, 5 Pro or 5 US, or explicitly confirm Touch monitoring during manual setup.",
       "protocol": "Unexpected Bluetooth response. Check the model and close other clients.",
       "busy": "Wait for the current lock command to finish before changing the key.",
       "invalid_auth": "Login verification failed. Check the local key for this lock.",

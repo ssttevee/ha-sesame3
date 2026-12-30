@@ -3,7 +3,7 @@
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from . import DOMAIN, SesameEntry
+from . import DOMAIN, TOUCH_MODELS, SesameEntry
 from .credentials import MODELS
 
 
@@ -22,7 +22,9 @@ class SesameEntity(Entity):
             connections={(CONNECTION_BLUETOOTH, address)},
             name=entry.title,
             manufacturer="CANDY HOUSE",
-            model=MODELS.get(entry.data.get("model"), "Sesame 5 family"),
+            model=(MODELS | TOUCH_MODELS).get(
+                entry.data.get("model"), "Sesame 5 family"
+            ),
         )
 
     async def async_added_to_hass(self) -> None:

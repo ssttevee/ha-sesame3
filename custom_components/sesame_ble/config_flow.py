@@ -17,9 +17,8 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
-from sesame_protocol import Client
 
-from . import DOMAIN, READ_ONLY, SesameEntry
+from . import DOMAIN, READ_ONLY, TOUCH_MODELS, SesameEntry, make_client
 from .ble import TRANSPORT_ERRORS, Failure, Link
 from .credentials import MODELS, CredentialError, parse_secret
 
@@ -32,6 +31,8 @@ ADDRESS = re.compile(r"(?:[A-F0-9]{2}:){5}[A-F0-9]{2}")
 class MonitoringOptions(OptionsFlow):
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         options = self.config_entry.options
+        if self.config_entry.data.get("model") in TOUCH_MODELS:
+            return self.async_abort(reason="touch_read_only")
         if user_input is not None:
             return self.async_create_entry(
                 data={**options, READ_ONLY: user_input[READ_ONLY]}
@@ -112,8 +113,13 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                 if not entry:
                     await self.async_set_unique_id(address, raise_on_progress=False)
                     self._abort_if_unique_id_configured()
+                touch = (
+                    entry.data.get("model") in TOUCH_MODELS
+                    if entry
+                    else not self._advertisement and user_input.get("touch") is True
+                )
                 data, errors = await self._validate(
-                    address, user_input["secret"], entry
+                    address, user_input["secret"], entry, touch
                 )
                 if not errors:
                     if entry:
@@ -122,12 +128,18 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                         )
                     self._abort_if_unique_id_configured()
                     return self.async_create_entry(
-                        title=f"Sesame {address[-5:]}",
+                        title=(
+                            f"Sesame {TOUCH_MODELS[data['model']]} UNTESTED {address[-5:]}"
+                            if touch
+                            else f"Sesame {address[-5:]}"
+                        ),
                         data=data,
-                        options={READ_ONLY: user_input.get(READ_ONLY, False)},
+                        options={READ_ONLY: touch or user_input.get(READ_ONLY, False)},
                     )
         fields = {} if self._address else {vol.Required("address"): str}
         fields[vol.Required("secret")] = PASSWORD
+        if not entry and not self._advertisement:
+            fields[vol.Optional("touch", default=False)] = bool
         if not entry:
             fields[
                 vol.Required(
@@ -142,11 +154,13 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _validate(
-        self, address: str, value: str, entry: SesameEntry | None
+        self, address: str, value: str, entry: SesameEntry | None, touch: bool
     ) -> tuple[dict, dict]:
         info = bluetooth.async_last_service_info(self.hass, address, connectable=True)
         adv = info.manufacturer_data.get(0x055A, b"") if info else self._advertisement
-        if adv and (len(adv) < 19 or adv[0] not in MODELS):
+        if touch and (len(adv) < 19 or adv[0] not in TOUCH_MODELS):
+            return {}, {"base": "touch_required"}
+        if not touch and adv and (len(adv) < 19 or adv[0] not in MODELS):
             return {}, {"base": "unsupported_model"}
         if adv and entry and entry.data.get("model", adv[0]) != adv[0]:
             return {}, {"base": "wrong_lock"}
@@ -163,7 +177,9 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                 return {}, {"base": "busy"}
             runtime.link.invalidate()
         async with runtime.slot if runtime else nullcontext():
-            link = Link(Client(bytes.fromhex(secret)), lambda status: None)
+            link = Link(
+                make_client(secret, adv[0] if adv else None), lambda status: None
+            )
             try:
                 await link.open(self.hass, address)
             except TRANSPORT_ERRORS:

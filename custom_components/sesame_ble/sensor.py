@@ -11,7 +11,7 @@ from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfElectricPotent
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import SesameEntry
+from . import TOUCH_MODELS, SesameEntry
 from .entity import SesameEntity
 
 PARALLEL_UPDATES = 0
@@ -22,6 +22,16 @@ async def async_setup_entry(
     entry: SesameEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
+    if (model := entry.data.get("model")) in TOUCH_MODELS:
+        sensors = [
+            CellVoltage(entry, "cell_voltage"),
+            TouchCount(entry, "cards"),
+            TouchCount(entry, "fingerprints"),
+        ]
+        if model in (9, 26):
+            sensors.append(TouchCount(entry, "passcodes"))
+        async_add_entities(sensors)
+        return
     async_add_entities(
         [
             Battery(entry),
@@ -33,6 +43,15 @@ async def async_setup_entry(
             LastStatus(entry, "last_status"),
         ]
     )
+
+
+class TouchCount(SesameEntity, SensorEntity):
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self) -> int | None:
+        status = self.sesame.status
+        return getattr(status, self._attr_translation_key) if status else None
 
 
 class Battery(SesameEntity, SensorEntity):

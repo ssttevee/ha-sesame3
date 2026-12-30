@@ -2,6 +2,14 @@
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
 
+## Experimental Touch monitoring · hardware UNTESTED
+
+Source branch only: requires the accompanying Touch protocol revision, **not** the older wheel or ZIP below. With Bluetooth enabled, choose Add Integration → Sesame BLE. Enter the accessory's own fixed MAC and existing 32-digit hex local secret (not a PIN or lock key). Check **Confirm Touch monitoring** and submit. Requires a matching connectable advertisement and authenticated status. No auto-discovery, share import, registration or pairing for Touch. Disable or remove the entry to stop monitoring; this never deletes device credentials.
+
+Touch (10), Touch Pro (9), Touch 2 (25) and Touch 2 Pro (26) expose card and fingerprint counts, plus optional reported voltage. Only Pro models expose a passcode count. These are aggregate status pushes, not verified inventory or live access events. HA may record counts and their timing. No lock controls, credential lists, names, PINs or biometric records. A connection slot is required. Only login writes are sent, even after reconnect or options changes.
+
+Use the manufacturer app for credential changes. The protocol's experimental Pro add/delete operations are deliberately **not** exposed: HA service inputs can reach events and automation traces, and a masked form does not guarantee redaction. No PIN input, action, panel or credential synchronization. Hardware and firmware variants are unverified; see the protocol README for wire references and assumptions.
+
 ## HAOS lab ZIP (Sesame BLE 0.3.0, protocol 0.2.0, Core 2026.12.2)
 
 Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `b6886a24084af0f38d8f96e51154b0fb637dfa99`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.

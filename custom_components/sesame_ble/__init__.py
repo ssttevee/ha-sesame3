@@ -9,7 +9,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from sesame_protocol import Client, Settings, Status
+from sesame_protocol import Client, Settings, Status, TouchClient, TouchStatus
 
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
 
@@ -17,6 +17,17 @@ DOMAIN = "sesame_ble"
 READ_ONLY = "read_only"
 PLATFORMS = [Platform.LOCK, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
 RETRY = 5
+TOUCH_MODELS = {9: "Touch Pro", 10: "Touch", 25: "Touch 2", 26: "Touch 2 Pro"}
+
+
+def make_client(secret: str, model: int | None) -> Client | TouchClient:
+    if model in TOUCH_MODELS:
+        return TouchClient(bytes.fromhex(secret), model=model)
+    return Client(bytes.fromhex(secret))
+
+
+def platforms(entry: ConfigEntry) -> list[Platform]:
+    return [Platform.SENSOR] if entry.data.get("model") in TOUCH_MODELS else PLATFORMS
 
 
 class Sesame:
@@ -24,8 +35,8 @@ class Sesame:
         self.entry = entry
         self.slot = asyncio.Lock()
         self.address = address
-        self.protocol = Client(bytes.fromhex(secret))
-        self.status: Status | None = None
+        self.protocol = make_client(secret, entry.data.get("model") if entry else None)
+        self.status: Status | TouchStatus | None = None
         self.listeners: set[Callable[[], None]] = set()
         self.command_listeners: set[Callable[[bool], None]] = set()
         self.link: Link | None = None
@@ -34,7 +45,7 @@ class Sesame:
         self.reconnects = 0
         self.last_failure: Failure | None = None
 
-    def publish(self, status: Status | Settings | None) -> None:
+    def publish(self, status: Status | TouchStatus | Settings | None) -> None:
         if isinstance(status, Settings):
             # Recompute motion without advancing the last status timestamp.
             self._notify()
@@ -112,7 +123,9 @@ class Sesame:
 
     async def command(self, locked: bool) -> None:
         # Read the current policy at dispatch, without waiting for a reload.
-        if self.entry and self.entry.options.get(READ_ONLY, False):
+        if isinstance(self.protocol, TouchClient) or (
+            self.entry and self.entry.options.get(READ_ONLY, False)
+        ):
             raise HomeAssistantError("Sesame is in read-only mode")
         if not self.link:
             raise HomeAssistantError("Sesame unavailable")
@@ -138,7 +151,7 @@ def clear_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
     entry.runtime_data = Sesame(entry.data["address"], entry.data["secret"], entry)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
     entry.async_create_background_task(
         hass, entry.runtime_data.run(hass), "Sesame BLE link"
     )
@@ -146,7 +159,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
-    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+    if not await hass.config_entries.async_unload_platforms(entry, platforms(entry)):
         return False
     clear_issue(hass, entry)
     return True
