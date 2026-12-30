@@ -2,7 +2,34 @@
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
 
-## Reproduce locally
+## HAOS lab ZIP (Core 2026.12.2)
+
+Build on the workstation, **not** on HAOS. Use a Git checkout with the approved commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `a44572e9f5693126447183158a2499e8738a04e6`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+
+```sh
+set -eu
+export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.1.0-py3-none-any.whl}
+export LAB_ZIP=dist/sesame-ble-haos-a44572e.zip
+python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
+printf '%s  %s\n' 91552e11f6e672055308991ef87937a3e32d5f56dd71af3963ff2e992f21928e "$LAB_ZIP" | sha256sum -c -
+```
+
+To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
+
+```sh
+uv venv --offline --python 3.14 .venv-lab
+uv pip install --offline --python .venv-lab/bin/python -r requirements-test.txt
+uv pip check --offline --python .venv-lab/bin/python
+.venv-lab/bin/python tools/test_lab.py -v
+```
+
+The test compares two builds and the supplied ZIP, checks every member and rejects a modified wheel. It runs the existing synthetic BLE suite in a temporary extraction, redirecting only the test fixture's protocol import. The child interpreter checks the Core version and module origin and rejects top-level protocol installs, Python socket connections and subprocess launches except local `/sbin/ldconfig -p` and `uname -p` probes.
+
+**Install:** Back up HA and keep any prior `sesame_ble` directory outside `custom_components`. Verify the ZIP hash after transfer. Extract to staging and replace only `/config/custom_components/sesame_ble` with the complete extracted `custom_components/sesame_ble` directory, including `_vendor`. Do not merge versions or replace other integrations. Check that `manifest.json` is directly inside `sesame_ble`. Restart Core, confirm Bluetooth is enabled and follow Configuration below. No pip step is needed on HAOS.
+
+**Rollback:** Disable the lab entry (remove it in the UI before deleting files if uninstalling). Move the lab directory out of `custom_components`, restore the previous directory if present and restart Core. Re-enable any previous entry once its integration is restored. If Core cannot start normally, restore the pre-install backup. Protect backups like credentials.
+
+## Reproduce locally (unbundled source)
 
 Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel**, not a rebuild, from the local `sesame-protocol` project at commit `cd468a2058bd6076572685d0819e988f6d088e88`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
 
@@ -21,6 +48,8 @@ Tests start real Core registries, load the custom manifest and exercise the disc
 ## Local development setup
 
 For a separate disposable Core development instance, install the verified wheel in **the interpreter running Core** (`uv pip install --python /path/to/core/bin/python "$WHEEL"`), place `custom_components/sesame_ble` under that instance's `config/custom_components/` and restart Core. The manifest intentionally leaves `requirements` empty: Bluetooth supplies Bleak and bleak-retry-connector, and Core must not try to fetch a similarly named protocol package. Reinstall the local wheel if the environment is replaced. Copying the folder alone is insufficient; this is not an HAOS installation method.
+
+## Configuration
 
 With HA Bluetooth enabled, use the discovered Sesame BLE card or Add Integration → Sesame BLE and enter the fixed Bluetooth MAC (colon separated). Both use the uppercase address, independent of adapter, for duplicate prevention and registry identity. Rotating addresses are not supported. Discovery matches connectable CANDY HOUSE manufacturer 0x055A advertisements, model byte 5, 7 or 16; manual setup still needs a connectable route in HA. Enter the 32 hexadecimal digits of the local secret in the password field. Setup verifies an authenticated status before saving. Protect HA config entry storage and backups; masking the form does not encrypt storage. Never share keys or packet traces.
 
