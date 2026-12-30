@@ -1,4 +1,18 @@
-# Sesame BLE for Home Assistant
+# ha-sesame3 · Sesame BLE for Home Assistant
+
+## Install with HACS (local release candidate, not published)
+
+The installable package is **`sesame_ble.zip`**, not this checkout, a branch, or a GitHub source archive. It contains `manifest.json` at its root and includes `pysesame-os3` privately. No PyPI release or pip step on Home Assistant is needed.
+
+After a repository and release are available, open **HACS → ⋮ → Custom repositories**, enter the verified `ha-sesame3` repository URL and choose **Integration**. Download **Sesame BLE** at the tagged version, restart Home Assistant and use **Settings → Devices & services → Add integration → Sesame BLE**. Never select `main`. Until then, use only the verified local package as described below. Keep existing entries when upgrading; do not add them again.
+
+| Core | ha-sesame3 0.6.0 / pysesame-os3 0.5.0 |
+| --- | --- |
+| Before 2026.12.2 | Below the HACS minimum; unsupported |
+| 2026.12.2 (Python 3.14) | Tested with synthetic BLE: clean install, source, extracted package and upgrade from Sesame BLE 0.5.0 |
+| Later releases | Not yet verified |
+
+## Scope
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
 
@@ -12,11 +26,11 @@ Use the manufacturer app for credential changes. The protocol's experimental Pro
 
 ## Offline compatibility check (development HEAD)
 
-This branch needs the matching sibling protocol checkout, **not** the old 0.3.0 release wheel. From the integration root with committed integration changes, a populated uv cache and the clean `.venv-lab` described below, run:
+Use the matching pysesame-os3 sibling checkout. From the integration root with committed integration changes, a populated uv cache and the clean `.venv-lab` described below, run:
 
 ```sh
 (cd ../sesame-protocol && SOURCE_DATE_EPOCH=1700000000 uv build --offline --wheel --out-dir dist/candidate)
-WHEEL=../sesame-protocol/dist/candidate/sesame_protocol-0.4.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
+WHEEL=../sesame-protocol/dist/candidate/pysesame_os3-0.5.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
 ```
 
 Use only a trusted local build. The candidate check runs pinned Core against source with that wheel and a temporary extraction of HEAD without a top-level protocol. It requires identical unique test IDs and no skips or expected failures. It does not update release pins or write a deployable archive.
@@ -42,16 +56,16 @@ Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away
 
 Confirmation sends one settings write. After acceptance, monitoring reconnects to verify both settings from a fresh authenticated session. A timeout, disconnect or mismatch can leave the outcome unknown; don't assume the previous settings survived or blindly repeat the write. Verify manually with the door open before restoring automations. No hardware validation yet.
 
-## HAOS lab ZIP (Sesame BLE 0.5.0, protocol 0.4.0, Core 2026.12.2)
+## Build the HACS release asset (Sesame BLE 0.6.0)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `fd6a869f570701e7491da27bcababb1e72209bce`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+Build on the workstation, **not** on HAOS. Use a Git checkout with `ea5351e33f957e1aea6b9341025e6ce47d2cb19f` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
 
 ```sh
 set -eu
-export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.4.0-py3-none-any.whl}
-export LAB_ZIP=dist/sesame-ble-haos-0.5.0-fd6a869.zip
+export WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl}
+export LAB_ZIP=dist/sesame_ble.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' a508fbd15bcb74b527e7996bece0190f495151c072ef3fe59de1cb7a29a98333 "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' ab29918df3da2b2b92472eab922bcfcd71bb1c92b09d8242353a2bff4e1eb21c "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -65,18 +79,20 @@ uv pip check --offline --python .venv-lab/bin/python
 
 The test compares two builds and the supplied ZIP, checks every member and rejects a modified wheel. It runs the existing synthetic BLE suite in a temporary extraction, redirecting only the test fixture's protocol import. The child interpreter checks the Core version and module origin and rejects top-level protocol installs, Python socket connections and subprocess launches except local `/sbin/ldconfig -p` and `uname -p` probes.
 
-**Install:** Back up HA and keep any prior `sesame_ble` directory outside `custom_components`. Verify the ZIP hash after transfer. Extract to staging and replace only `/config/custom_components/sesame_ble` with the complete extracted `custom_components/sesame_ble` directory, including `_vendor`. Do not merge versions or replace other integrations. Check that `manifest.json` is directly inside `sesame_ble`. Restart Core, confirm Bluetooth is enabled and follow Configuration below. No pip step is needed on HAOS.
+With the previous approved `dist/sesame-ble-haos-0.5.0-fd6a869.zip` available, run `.venv-lab/bin/python -B tools/test_upgrade.py`. This checks the previous hash, installs it into an empty temporary Core config, creates a synthetic read-only entry and replaces only the component with the rebuilt asset. A separate Core process checks stored entry, device and entity identities, options and login-only writes.
+
+**Manual install or upgrade:** Back up HA and keep any prior `sesame_ble` directory outside `custom_components`. Verify the ZIP hash after transfer. Unlike the previous lab ZIP, this archive is **flat**. Extract into an empty staging folder named `sesame_ble`, then move the whole folder, including `_vendor`, to `/config/custom_components/sesame_ble`. Do not merge versions or replace other integrations. Check that `manifest.json` is directly inside `sesame_ble`. Restart Core, confirm Bluetooth is enabled and follow Configuration below. No pip step is needed on HAOS.
 
 **Rollback:** Disable the lab entry (remove it in the UI before deleting files if uninstalling). Move the lab directory out of `custom_components`, restore the previous directory if present and restart Core. Re-enable any previous entry once its integration is restored. If Core cannot start normally, restore the pre-install backup. Protect backups like credentials.
 
 ## Reproduce locally (unbundled source)
 
-Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel** from the local `sesame-protocol` project at commit `74ce4188b8923dbeba944fa7c1f4456f74de93aa`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
+Use Linux, CPython 3.14 (tested 3.14.9) and `uv`. Build pysesame-os3 in a clean checkout of `../sesame-protocol` at `af23aa1966898a3604a9ea4b7049b37f5ae5abd5` using setuptools 84.2.1, build 1.6.1 and `SOURCE_DATE_EPOCH=1700000000 python -m build --wheel --no-isolation`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
 
 ```sh
 set -eu
-WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.4.0-py3-none-any.whl}
-printf '%s  %s\n' 67de73031bb03c935d81478f822a9540d5a1a47f68d0eae1e9d95fb95574ae6c "$WHEEL" | sha256sum -c -
+WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl}
+printf '%s  %s\n' fc43976a60d892ecf6c84a3d5238593aa1d8d4af5d748289ac8235c276799c96 "$WHEEL" | sha256sum -c -
 uv venv --python 3.14 .venv-test
 uv pip install --python .venv-test/bin/python -r requirements-test.txt "$WHEEL"
 uv pip check --python .venv-test/bin/python
@@ -125,7 +141,7 @@ Use **Download diagnostics** on the integration entry. The integration reports s
 
 ## Device configuration (locks only)
 
-These controls require protocol 0.4.0. To test from this checkout with Core dependencies already installed, use `PYTHONPATH=../sesame-protocol/src python -B -m unittest discover -s tests`.
+These controls use pysesame-os3 0.5.0. To test from this checkout with Core dependencies already installed, use `PYTHONPATH=../sesame-protocol/src python -B -m unittest discover -s tests`.
 
 - **Auto-lock delay (seconds)** changes the lock itself, not an HA timer. `off` sends zero. The other choices are the [Sesame 5 app presets](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameApp/src/main/java/co/candyhouse/app/ble/LockSettings.kt#L111-L115) from 3 through 3600 seconds. The select shows authenticated mechanical settings only. Missing or unrecognized values stay unknown and block changes. Success requires both acceptance and a new matching settings report, in either order. Firmware that only reports settings on login may apply a change but leave it unconfirmed: check the value after reconnect before acting again.
 - **Sync clock** is a one-shot button. Check HA's host clock first. Pressing sends whole UTC Unix seconds; success means the lock acknowledged the command, not independent verification of its RTC. The [OS3 SDK](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/base/CHSesameOS3LockBase.kt#L119-L124) corrects drift over three seconds on login. The [Hub 3 client login](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/hub3/CHHub3Device.kt#L55-L70) does not establish a Hub-to-lock sync schedule. HA does not assume one: no automatic correction at login, heartbeat or periodic writes.

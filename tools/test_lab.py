@@ -11,13 +11,23 @@ from zipfile import ZipFile
 
 WHEEL = Path(
     os.environ.get(
-        "WHEEL", "../sesame-protocol/dist/sesame_protocol-0.4.0-py3-none-any.whl"
+        "WHEEL", "../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl"
     )
 )
 ROOT = "custom_components/sesame_ble/"
 
 
 class Lab(unittest.TestCase):
+    def test_repository(self):
+        config = json.loads(Path("hacs.json").read_text())
+        manifest = json.loads(Path(ROOT, "manifest.json").read_text())
+        self.assertEqual(config["name"], manifest["name"])
+        self.assertEqual(config["homeassistant"], "2026.12.2")
+        self.assertIs(config["zip_release"], True)
+        self.assertEqual(config["filename"], "sesame_ble.zip")
+        self.assertEqual(manifest["domain"], "sesame_ble")
+        self.assertEqual(manifest["version"], "0.6.0")
+
     def test_reject_modified_wheel(self):
         tmp = Path(self.enterContext(TemporaryDirectory(dir=".")))
         modified = tmp / WHEEL.name
@@ -34,7 +44,7 @@ class Lab(unittest.TestCase):
 
     def test_bundle(self):
         tmp = Path(self.enterContext(TemporaryDirectory(dir=".")))
-        output = tmp / "lab.zip"
+        output = tmp / "sesame_ble.zip"
         command = [sys.executable, "tools/build_lab.py", WHEEL, output]
 
         def build():
@@ -54,23 +64,24 @@ class Lab(unittest.TestCase):
             for path in Path(ROOT).rglob("*"):
                 if path.suffix in {".py", ".json"}:
                     files[path.as_posix()] = path.read_bytes().replace(
-                        b"from sesame_protocol import ",
-                        b"from ._vendor.sesame_protocol import ",
+                        b"from pysesame_os3 import ",
+                        b"from ._vendor.pysesame_os3 import ",
                     )
             for name in ("__init__.py", "registration.py", "py.typed", "LICENSE"):
                 src = (
-                    "sesame_protocol-0.4.0.dist-info/licenses/"
+                    "pysesame_os3-0.5.0.dist-info/licenses/"
                     if name == "LICENSE"
-                    else "sesame_protocol/"
+                    else "pysesame_os3/"
                 )
-                files[ROOT + "_vendor/sesame_protocol/" + name] = wheel.read(src + name)
+                files[ROOT + "_vendor/pysesame_os3/" + name] = wheel.read(src + name)
+            files = {name.removeprefix(ROOT): data for name, data in files.items()}
             self.assertCountEqual(bundle.namelist(), files.keys())
             for name, data in files.items():
                 self.assertEqual(bundle.read(name), data, name)
             self.assertEqual(
-                json.loads(bundle.read(ROOT + "manifest.json"))["requirements"], []
+                json.loads(bundle.read("manifest.json"))["requirements"], []
             )
-            bundle.extractall(tmp)
+            bundle.extractall(tmp / ROOT)
 
         inventory = (tmp / "source.json").resolve()
         python = [sys.executable, "-I", "-B"]
@@ -80,8 +91,8 @@ class Lab(unittest.TestCase):
             data = path.read_text()
             (tmp / path.name).write_text(
                 data.replace(
-                    "from sesame_protocol import ",
-                    "from custom_components.sesame_ble._vendor.sesame_protocol import ",
+                    "from pysesame_os3 import ",
+                    "from custom_components.sesame_ble._vendor.pysesame_os3 import ",
                 )
             )
         (tmp / "runtime.py").write_bytes(Path("tools/runtime.py").read_bytes())

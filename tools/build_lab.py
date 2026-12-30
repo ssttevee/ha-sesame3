@@ -7,9 +7,9 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
-REV = "fd6a869f570701e7491da27bcababb1e72209bce"
+REV = "ea5351e33f957e1aea6b9341025e6ce47d2cb19f"
 ROOT = "custom_components/sesame_ble/"
-VENDOR = ROOT + "_vendor/sesame_protocol/"
+VENDOR = ROOT + "_vendor/pysesame_os3/"
 
 
 def git(*args):
@@ -21,7 +21,7 @@ def git(*args):
 def build(wheel):
     if (
         sha256(wheel).hexdigest()
-        != "67de73031bb03c935d81478f822a9540d5a1a47f68d0eae1e9d95fb95574ae6c"
+        != "fc43976a60d892ecf6c84a3d5238593aa1d8d4af5d748289ac8235c276799c96"
     ):
         raise SystemExit("Unapproved protocol wheel: SHA256 mismatch")
     return _bundle(REV, wheel)
@@ -34,23 +34,24 @@ def _bundle(revision, wheel):
         data = git("show", revision + ":" + path)
         if path.endswith(".py"):
             data = data.replace(
-                b"from sesame_protocol import ",
-                b"from ._vendor.sesame_protocol import ",
+                b"from pysesame_os3 import ",
+                b"from ._vendor.pysesame_os3 import ",
             )
         files[path] = data
 
     with ZipFile(BytesIO(wheel)) as source:
         for name in ("__init__.py", "registration.py", "py.typed"):
-            files[VENDOR + name] = source.read("sesame_protocol/" + name)
+            files[VENDOR + name] = source.read("pysesame_os3/" + name)
         files[VENDOR + "LICENSE"] = source.read(
-            "sesame_protocol-0.4.0.dist-info/licenses/LICENSE"
+            "pysesame_os3-0.5.0.dist-info/licenses/LICENSE"
         )
 
     result = BytesIO()
     with ZipFile(result, "w") as bundle:
         for path, data in sorted(files.items()):
             # Fixed DOS epoch, Unix regular files, no compressor version dependency.
-            info = ZipInfo(path)
+            # HACS extracts directly into custom_components/sesame_ble.
+            info = ZipInfo(path.removeprefix(ROOT))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             bundle.writestr(info, data)

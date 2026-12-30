@@ -59,15 +59,15 @@ if __name__ == "__main__":
     core = version("homeassistant")
     if core != "2026.12.2":
         raise SystemExit(f"Unexpected Core {core}")
-    try:
-        version("sesame-protocol")
-    except PackageNotFoundError:
-        pass
-    else:
-        raise SystemExit("Protocol distribution installed")
     sys.path.insert(0, str(Path.cwd()))
-    if find_spec("sesame_protocol") is not None:
-        raise SystemExit("Top-level protocol importable")
+    for package in ("sesame_protocol", "pysesame_os3"):
+        if find_spec(package) is not None:
+            raise SystemExit(f"Top-level {package} importable")
+        try:
+            version(package)
+        except PackageNotFoundError:
+            continue
+        raise SystemExit(f"Protocol distribution installed: {package}")
     inventory = Path(sys.argv[1])
     source = len(sys.argv) == 3
     if source:
@@ -86,12 +86,12 @@ if __name__ == "__main__":
     ):
         raise SystemExit("Expected every discovered test to pass")
     if source:
-        expected = wheel / "sesame_protocol/__init__.py"
-        if Path(sys.modules["sesame_protocol"].__file__) != expected:
+        expected = wheel / "pysesame_os3/__init__.py"
+        if Path(sys.modules["pysesame_os3"].__file__) != expected:
             raise SystemExit("Unexpected source protocol origin")
         inventory.write_text(json.dumps(ids))
         sys.exit(0)
-    module = sys.modules["custom_components.sesame_ble._vendor.sesame_protocol"]
-    expected = Path("custom_components/sesame_ble/_vendor/sesame_protocol/__init__.py")
-    if not expected.samefile(module.__file__) or "sesame_protocol" in sys.modules:
+    module = sys.modules["custom_components.sesame_ble._vendor.pysesame_os3"]
+    expected = Path("custom_components/sesame_ble/_vendor/pysesame_os3/__init__.py")
+    if not expected.samefile(module.__file__) or "pysesame_os3" in sys.modules:
         raise SystemExit("Unexpected protocol origin")
