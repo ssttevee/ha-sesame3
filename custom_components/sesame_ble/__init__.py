@@ -8,17 +8,21 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from sesame_protocol import Client, Settings, Status
 
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
 
 DOMAIN = "sesame_ble"
+READ_ONLY = "read_only"
 PLATFORMS = [Platform.LOCK, Platform.SENSOR, Platform.BINARY_SENSOR]
 RETRY = 5
 
 
 class Sesame:
-    def __init__(self, address: str, secret: str):
+    def __init__(self, address: str, secret: str, entry: ConfigEntry | None = None):
+        self.entry = entry
+        self.slot = asyncio.Lock()
         self.address = address
         self.protocol = Client(bytes.fromhex(secret))
         self.status: Status | None = None
@@ -54,25 +58,61 @@ class Sesame:
 
     async def run(self, hass: HomeAssistant) -> None:
         delay = RETRY
+        auth_errors = failures = 0
         while True:
-            self.link = Link(self.protocol, self.publish)
-            try:
-                await self.link.open(hass, self.address)
-                delay = RETRY
-                await self.link.wait_closed()
-            except TRANSPORT_ERRORS as err:
-                self.link.invalidate(
-                    Failure.TIMEOUT
-                    if isinstance(err, TimeoutError)
-                    else Failure.CONNECT
-                )
-            finally:
-                await self.link.close()
-                self.link = None
+            async with self.slot:
+                self.link = Link(self.protocol, self.publish)
+                try:
+                    await self.link.open(hass, self.address)
+                    delay = RETRY
+                    auth_errors = failures = 0
+                    if self.entry:
+                        clear_issue(hass, self.entry)
+                    await self.link.wait_closed()
+                except TRANSPORT_ERRORS as err:
+                    self.link.invalidate(
+                        Failure.TIMEOUT
+                        if isinstance(err, TimeoutError)
+                        else Failure.CONNECT
+                    )
+                    if self.link.failure is Failure.AUTH:
+                        auth_errors += 1
+                        failures = 0
+                    elif self.link.failure:
+                        auth_errors = 0
+                        failures += 1
+                finally:
+                    await self.link.close()
+                    self.link = None
+            if self.entry:
+                if auth_errors >= 2:
+                    clear_issue(hass, self.entry)
+                    self.entry.async_start_reauth(hass)
+                elif failures == 3:
+                    ir.async_create_issue(
+                        hass,
+                        DOMAIN,
+                        "connection_" + self.entry.entry_id,
+                        config_entry_id=self.entry.entry_id,
+                        is_fixable=False,
+                        severity=ir.IssueSeverity.WARNING,
+                        translation_key="protocol"
+                        if self.last_failure is Failure.PROTOCOL
+                        else "connection",
+                        translation_placeholders={"name": self.entry.title},
+                    )
             await asyncio.sleep(delay)
+            while self.entry and any(
+                self.entry.async_get_active_flows(hass, {"reauth"})
+            ):
+                # Don't keep presenting a rejected key while HA awaits repair.
+                await asyncio.sleep(60)
             delay = min(delay * 2, 60)
 
     async def command(self, locked: bool) -> None:
+        # Read the current policy at dispatch, without waiting for a reload.
+        if self.entry and self.entry.options.get(READ_ONLY, False):
+            raise HomeAssistantError("Sesame is in read-only mode")
         if not self.link:
             raise HomeAssistantError("Sesame unavailable")
         try:
@@ -89,8 +129,12 @@ class Sesame:
 type SesameEntry = ConfigEntry[Sesame]
 
 
+def clear_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    ir.async_delete_issue(hass, DOMAIN, "connection_" + entry.entry_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
-    entry.runtime_data = Sesame(entry.data["address"], entry.data["secret"])
+    entry.runtime_data = Sesame(entry.data["address"], entry.data["secret"], entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_create_background_task(
         hass, entry.runtime_data.run(hass), "Sesame BLE link"
@@ -99,4 +143,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    clear_issue(hass, entry)
+    return True

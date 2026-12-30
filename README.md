@@ -4,14 +4,14 @@ Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (O
 
 ## HAOS lab ZIP (Core 2026.12.2)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `50c8e52eae902a8407a4eb60c322097e9dfe75f5`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `648e3f477922f636ae239ea294aceab259cf01e9`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
 
 ```sh
 set -eu
 export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl}
-export LAB_ZIP=dist/sesame-ble-haos-50c8e52.zip
+export LAB_ZIP=dist/sesame-ble-haos-648e3f4.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' 97cf9ee34e02d2025f44f5cfa77a650469531659c1bbbdde07800adbedebfb1f "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' c149a66ef9d88d98f66ff712f50aff5bb0b12c077cc084e446106dc6c712e574 "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -64,6 +64,14 @@ Use **Download diagnostics** on the integration entry. The integration reports s
 ## Configuration
 
 With HA Bluetooth enabled, use the discovered Sesame BLE card or Add Integration → Sesame BLE and enter the fixed Bluetooth MAC (colon separated). Both use the uppercase address, independent of adapter, for duplicate prevention and registry identity. Rotating addresses are not supported. Discovery matches connectable CANDY HOUSE manufacturer 0x055A advertisements, model byte 5, 7 or 16; manual setup still needs a connectable route in HA. Enter the 32 hexadecimal digits of the local secret in the password field. Setup verifies an authenticated status before saving. Protect HA config entry storage and backups; masking the form does not encrypt storage. Never share keys or packet traces.
+
+**Import instead of typing:** In the Sesame app display the existing owner or manager share QR. Use a trusted offline scanner to copy the text, not to open it. Paste the complete `ssm://UI?t=sk&sk=…&l=…&n=…` URL or its URL-decoded Base64 `sk` payload into the same password field. No image upload, link fetching, guest access, claiming or reset. Do not paste shares into online QR tools. Clear the clipboard afterwards. Only the address, local secret and available model number are saved as entry data, never the link, shared name or UUID.
+
+The [OS3 share format](https://github.com/homy-newfs8/esphome-sesame3/blob/main/docs/README.md) uses 39 bytes. The model (first byte) and UUID (last 16 bytes) must match the selected lock’s Bluetooth advertisement before login. If HA has no matching advertisement, bring the lock in range or use the hexadecimal secret. The device page shows Sesame 5, 5 Pro or 5 US when identified; older entries without metadata show the family until reconfigured.
+
+**Read-only monitoring** is optional at setup and under Configure. It blocks new lock and unlock commands from the UI, services and automations before any command packet is made. Authentication still writes login packets; push updates continue. Changing the option takes effect without reconnecting and cannot undo a command already sent. This is an HA policy, not a limited-privilege key.
+
+**Changing keys and repairs:** Use Reconfigure on the existing entry. Verification briefly interrupts monitoring, waits for exclusive access to the connection slot and refuses to interrupt a command. Failed checks leave the stored key untouched. A successful change reloads the same entry and preserves device, entity IDs and options. Two consecutive login authentication failures start HA reauthentication and pause retries during repair. A disconnect or timeout alone cannot prove a wrong key. Three consecutive non-authentication setup failures raise Bluetooth or protocol guidance in Repairs, cleared on recovery. If a changed key causes only silent disconnects, use Reconfigure directly.
 
 Each lock holds a connection slot on the host or an active Bluetooth proxy. HA resolves a connectable device on every new link, with reconnect backoff (5–60 seconds). Login and first state have a 30-second deadline; incomplete frames expire after 5 seconds. On reconnect the lock, battery and warning entities stay unavailable until fresh authenticated status. A manual turn updates the lock and battery estimate; both/neither range flags mean unknown lock state. A disconnect callback immediately invalidates state.
 

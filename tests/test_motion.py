@@ -20,7 +20,9 @@ class Motion(IsolatedAsyncioTestCase):
         self.enterContext(patch.object(ble, "establish_connection", self.peer.connect))
         self.enterContext(patch.object(bluetooth, "async_ble_device_from_address"))
         runtime = self.runtime = Sesame(ADDRESS, KEY.hex())
-        self.lock = SesameLock(SimpleNamespace(runtime_data=runtime, title="Test"))
+        self.lock = SesameLock(
+            SimpleNamespace(runtime_data=runtime, title="Test", data={})
+        )
         self.states = []
         runtime.listeners.add(lambda: self.states.append(self.lock.state))
         runtime.link = ble.Link(runtime.protocol, runtime.publish)

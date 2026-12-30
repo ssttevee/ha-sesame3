@@ -31,7 +31,8 @@ class Failure(StrEnum):
     NO_ROUTE = "no_connectable_device"
     CONNECT = "connection_transport"
     TIMEOUT = "connection_timeout"
-    PROTOCOL = "authentication_or_protocol"
+    AUTH = "login_authentication"
+    PROTOCOL = "protocol"
     FRAGMENT = "fragment_timeout"
     DISCONNECTED = "disconnected"
     REJECTED = "command_rejected"
@@ -66,7 +67,6 @@ class Link:
         self._fresh = asyncio.Event()
         self._login: tuple[bytes, ...] = ()
         self._partial: asyncio.TimerHandle | None = None
-        self.invalid = False
         self._pending: asyncio.Event | None = None
         self._intent: bool | None = None
         self.moving_to_locked: bool | None = None
@@ -126,6 +126,10 @@ class Link:
             except TimeoutError:
                 if not self.closed.is_set() and not self.device.is_connected:
                     self.invalidate(Failure.DISCONNECTED)
+
+    @property
+    def command_pending(self) -> bool:
+        return self._pending is not None
 
     async def command(self, locked: bool) -> None:
         # Reject overlap rather than queueing intent across a disconnect.
@@ -220,12 +224,16 @@ class Link:
     def _receive(self, char: BleakGATTCharacteristic, data: bytearray) -> None:
         if self.closed.is_set():
             return
+        # feed resets protocol state on failure; snapshot the phase first.
+        logging_in = bool(self._login) and not self.protocol.authenticated
         try:
             previous = self.protocol.status
             result = self.protocol.feed(bytes(data))
-        except ProtocolError:
-            self.invalid = True
-            self.invalidate(Failure.PROTOCOL)
+        except ProtocolError as err:
+            # Pinned 0.2.0 uses one exception for all fatal wire errors.
+            # Never treat malformed frames or post-login loss as bad keys.
+            auth_failed = logging_in and err.args == ("authentication failed",)
+            self.invalidate(Failure.AUTH if auth_failed else Failure.PROTOCOL)
             return
         if data[0] >> 1:
             self._cancel_partial()

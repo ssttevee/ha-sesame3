@@ -1,0 +1,46 @@
+"""Parse existing local keys. Never follow links or keep names or share URLs."""
+
+import re
+from base64 import b64decode
+from urllib.parse import unquote
+
+MODELS = {5: "Sesame 5", 7: "Sesame 5 Pro", 16: "Sesame 5 US"}
+
+
+class CredentialError(ValueError):
+    """Safe form error with a fixed translation key, never a backend message."""
+
+
+def parse_secret(value: str, advertisement: bytes) -> str:
+    """Return only the local secret; exceptions contain fixed form error keys."""
+    if len(value) > 2048:
+        raise CredentialError("invalid_secret")
+    value = value.strip()
+    if re.fullmatch("[0-9a-fA-F]{32}", value):
+        return value.lower()
+
+    if value.startswith("ssm://UI?"):
+        if "#" in value or re.search(r"[\x00-\x1f]|%(?![0-9A-Fa-f]{2})", value):
+            raise CredentialError("invalid_share")
+        fields = {}
+        for part in value.removeprefix("ssm://UI?").split("&"):
+            key, sep, data = part.partition("=")
+            if not sep or key not in ("sk", "t", "l", "n") or key in fields:
+                raise CredentialError("invalid_share")
+            # Literal '+' is part of standard base64, not a form space.
+            fields[key] = unquote(data)
+        if fields.get("t") != "sk" or fields.get("l") not in ("0", "1"):
+            raise CredentialError("invalid_share")
+        value = fields.get("sk", "")
+
+    # OS3 app share: model, secret, six metadata bytes, device UUID.
+    if not re.fullmatch("[A-Za-z0-9+/]{52}", value):
+        raise CredentialError("invalid_secret")
+    payload = b64decode(value, validate=True)
+    if payload[0] not in MODELS:
+        raise CredentialError("invalid_share")
+    if len(advertisement) < 19:
+        raise CredentialError("missing_advertisement")
+    if payload[0] != advertisement[0] or payload[-16:] != advertisement[3:19]:
+        raise CredentialError("wrong_lock")
+    return payload[1:17].hex()
