@@ -7,11 +7,11 @@ Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (O
 This branch needs the matching sibling protocol checkout, **not** the old 0.2.0 release wheel. From the integration root with committed integration changes, a populated uv cache and the clean `.venv-lab` described below, run:
 
 ```sh
-(cd ../sesame-protocol && uv build --offline --wheel)
-WHEEL=../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
+(cd ../sesame-protocol && SOURCE_DATE_EPOCH=1700000000 uv build --offline --wheel --out-dir dist/candidate)
+WHEEL=../sesame-protocol/dist/candidate/sesame_protocol-0.3.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
 ```
 
-Use only a trusted local build. The candidate check runs real pinned Core against source with that wheel and an ephemeral extraction of HEAD without a top-level protocol. It requires identical unique test IDs, key Bluetooth, config flow, reauth, event, motion and optional diagnostic coverage, and no skips or expected failures. It does not update release pins or write a deployable archive. Until fan-in versions the package, keep this development wheel separate from the release of the same name. The release instructions and `test_lab.py` below apply to the original pinned release checkout.
+Use only a trusted local build. The candidate check runs pinned Core against source with that wheel and a temporary extraction of HEAD without a top-level protocol. It requires identical unique test IDs and no skips or expected failures. It does not update release pins or write a deployable archive.
 
 For existing keys, discovery and credential checks reject unregistered advertisements without connecting. Setup checks the model and UUID again when a newer advertisement is available. Manual hex entry without advertising data still requires a verified login. Neither discovery nor reauthentication claims a device.
 
@@ -28,22 +28,22 @@ The SDKs return the lock public key **after** the registration request. A lost r
 
 ## Manual calibration
 
-Requires the companion protocol source with `Endpoints` and `Client.calibrate`. After authentication, open **Configure → Calibrate or replace lock positions**. Save any read-only change separately. Keep the door open, disable device auto-lock and pause automations first. This flow doesn't operate the motor or change the timer. Other controllers and the device itself can still move the lock.
+After authentication, open **Configure → Calibrate or replace lock positions**. Save any read-only change separately. Keep the door open, disable device auto-lock and pause automations first. This flow doesn't operate the motor or change the timer. Other controllers and the device itself can still move the lock.
 
 Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away and back if already at an endpoint. Each step needs a new stopped, fault-free reading within 20 seconds. Check the signed positions (either direction is valid), leave the lock unlocked and explicitly confirm. Close before confirmation to cancel. Capture reserves this connection against HA motor commands for up to two minutes; disconnect or expiry invalidates the samples.
 
 Confirmation sends one settings write. After acceptance, monitoring reconnects to verify both settings from a fresh authenticated session. A timeout, disconnect or mismatch can leave the outcome unknown; don't assume the previous settings survived or blindly repeat the write. Verify manually with the door open before restoring automations. No hardware validation yet.
 
-## HAOS lab ZIP (Sesame BLE 0.3.0, protocol 0.2.0, Core 2026.12.2)
+## HAOS lab ZIP (Sesame BLE 0.4.0, protocol 0.3.0, Core 2026.12.2)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `b6886a24084af0f38d8f96e51154b0fb637dfa99`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `f92bd260badbf4aaa4e4cff3da04ca3446aef02e`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
 
 ```sh
 set -eu
-export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl}
-export LAB_ZIP=dist/sesame-ble-haos-b6886a2.zip
+export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.3.0-py3-none-any.whl}
+export LAB_ZIP=dist/sesame-ble-haos-f92bd26.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' 610e4171c54201edc274fb0a992490a47bb9cb31c55251365c78ce2aee49c526 "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' 9d551d6ded88af3c82b3c5fe90f9d32713763e9afd6983453715927cb11cc53d "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -63,12 +63,12 @@ The test compares two builds and the supplied ZIP, checks every member and rejec
 
 ## Reproduce locally (unbundled source)
 
-Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel**, not a rebuild, from the local `sesame-protocol` project at commit `cd2b04eb8290ae3647f87a27042b767cee39489d`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
+Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel** from the local `sesame-protocol` project at commit `c7a6b701ff2698efaa962dcb58c4f4fac3416264`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
 
 ```sh
 set -eu
-WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl}
-printf '%s  %s\n' facfc72d6b805b2a63c8c6ff99a6437c1060fd6a2ff2c5cab5092db5fd05e83d "$WHEEL" | sha256sum -c -
+WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.3.0-py3-none-any.whl}
+printf '%s  %s\n' 890296f588a789ab28b1a689f87ba5cb867e98280d86f622d21459cb479262d5 "$WHEEL" | sha256sum -c -
 uv venv --python 3.14 .venv-test
 uv pip install --python .venv-test/bin/python -r requirements-test.txt "$WHEEL"
 uv pip check --python .venv-test/bin/python

@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 WHEEL = Path(
     os.environ.get(
-        "WHEEL", "../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl"
+        "WHEEL", "../sesame-protocol/dist/sesame_protocol-0.3.0-py3-none-any.whl"
     )
 )
 ROOT = "custom_components/sesame_ble/"
@@ -57,9 +57,9 @@ class Lab(unittest.TestCase):
                         b"from sesame_protocol import ",
                         b"from ._vendor.sesame_protocol import ",
                     )
-            for name in ("__init__.py", "py.typed", "LICENSE"):
+            for name in ("__init__.py", "registration.py", "py.typed", "LICENSE"):
                 src = (
-                    "sesame_protocol-0.2.0.dist-info/licenses/"
+                    "sesame_protocol-0.3.0.dist-info/licenses/"
                     if name == "LICENSE"
                     else "sesame_protocol/"
                 )
@@ -74,9 +74,7 @@ class Lab(unittest.TestCase):
 
         inventory = (tmp / "source.json").resolve()
         python = [sys.executable, "-I", "-B"]
-        subprocess.run(
-            [*python, "tools/runtime.py", inventory, WHEEL], check=True
-        )
+        subprocess.run([*python, "tools/runtime.py", inventory, WHEEL], check=True)
         # Change only the fixture import, never the extracted integration.
         for path in Path("tests").glob("test_*.py"):
             data = path.read_text()

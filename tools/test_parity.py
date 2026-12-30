@@ -8,6 +8,9 @@ from runtime import check_ids
 class Parity(unittest.TestCase):
     def test_inventory(self):
         ids = [
+            "test_registration.Registration.test_restart_does_not_resume_or_save_review",
+            "test_calibration.Calibration.test_first_calibration",
+            "test_calibration.Calibration.test_read_only",
             "test_ble.Transport.test_push",
             "test_ha.Runtime.test_discover",
             "test_ha.Runtime.test_optional_sensors",
@@ -19,8 +22,12 @@ class Parity(unittest.TestCase):
         extra = ids + ["test_new.Extra.test_new"]
         check_ids(extra, extra)
         for actual, expected in (
-            ([], []), (ids[:-1], ids[:-1]), (extra, ids), (ids, extra),
-            (ids + ids, ids + ids), (ids, ids[:-1] + ["test_motion.Motion.test_other"]),
+            ([], []),
+            (ids[:-1], ids[:-1]),
+            (extra, ids),
+            (ids, extra),
+            (ids + ids, ids + ids),
+            (ids, ids[:-1] + ["test_motion.Motion.test_other"]),
         ):
             with self.assertRaises(SystemExit):
                 check_ids(actual, expected)

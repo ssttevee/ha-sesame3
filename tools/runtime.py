@@ -40,6 +40,9 @@ def check_ids(ids, expected):
         "test_onboarding.Onboarding.test_reauth",
         "test_operations.Operations.test_endpoint_events",
         "test_motion.Motion.test_timeout_is_not_jam",
+        "test_registration.Registration.test_restart_does_not_resume_or_save_review",
+        "test_calibration.Calibration.test_first_calibration",
+        "test_calibration.Calibration.test_read_only",
     }
     if missing := required.difference(ids):
         raise SystemExit(f"Missing coverage: {sorted(missing)}")
