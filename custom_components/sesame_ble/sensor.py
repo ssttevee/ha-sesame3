@@ -30,6 +30,11 @@ class Battery(SesameEntity, SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
+    def extra_state_attributes(self) -> dict[str, bool] | None:
+        status = self.sesame.status
+        return {"low_battery": status.low_battery} if status else None
+
+    @property
     def native_value(self) -> int | None:
         status = self.sesame.status
         return status.battery_percent if status else None

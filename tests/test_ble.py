@@ -126,6 +126,66 @@ class Transport(IsolatedAsyncioTestCase):
         self.peer.send(bytes([7, 83, 0]))
         await second
 
+    async def test_clutch_failure_after_ack(self):
+        task = await self.start_command()
+        self.peer.send(bytes([7, 82, 0]))
+        self.peer.status(0x03)
+        with self.assertRaisesRegex(ConnectionError, "unconfirmed.*clutch"):
+            await task
+        self.assertTrue(self.changes[-1].locked)
+        self.assertTrue(self.changes[-1].clutch_failed)
+        self.assertEqual(len(self.peer.writes), 2)
+
+    async def test_critical_before_ack_survives_coalesced_clear(self):
+        task = await self.start_command()
+        self.peer.status(0x0A)
+        self.peer.status(2)
+        self.peer.send(bytes([7, 82, 0]))
+        with self.assertRaisesRegex(ConnectionError, "motor fault"):
+            await task
+        self.assertEqual(len(self.peer.writes), 2)
+
+    async def test_fault_without_ack_is_not_a_transport_timeout(self):
+        task = await self.start_command()
+        self.peer.status(0x0C)
+        with self.assertRaisesRegex(ConnectionError, "motor fault"):
+            await asyncio.wait_for(task, 0.2)
+        self.assertTrue(self.link.closed.is_set())
+        self.assertEqual(len(self.peer.writes), 2)
+
+    async def test_independent_links_and_fresh_unlock(self):
+        other = Peer(b"NEXT")
+        changes = []
+        link = self.ble.Link(Client(KEY), changes.append)
+        self.addAsyncCleanup(link.close)
+        with patch.object(self.ble, "establish_connection", other.connect):
+            opening = asyncio.create_task(link.open(None, ADDRESS))
+            await asyncio.wait_for(other.login.wait(), 1)
+            other.status(0x0A)
+            await opening
+        first = await self.start_command()
+        second = asyncio.create_task(link.command(False))
+        await asyncio.sleep(0)
+        self.peer.send(bytes([7, 82, 0]))
+        self.peer.status(0x0A)
+        other.send(bytes([7, 83, 0]))
+        other.status(6)
+        with self.assertRaisesRegex(self.ble.MechanicalError, "motor fault"):
+            await first
+        self.assertFalse(second.done())
+        other.status(4)
+        await asyncio.wait_for(second, 1)
+        self.assertFalse(changes[-1].locked)
+        self.assertTrue(self.changes[-1].locked)
+        self.assertEqual(len(other.writes), 2)
+
+    async def test_low_battery_not_a_fault(self):
+        task = await self.start_command()
+        self.peer.status(0x22)
+        self.peer.send(bytes([7, 82, 0]))
+        await task
+        self.assertTrue(self.changes[-1].low_battery)
+
     async def test_disconnect_during_write(self):
         self.peer.status(4)
         await self.open

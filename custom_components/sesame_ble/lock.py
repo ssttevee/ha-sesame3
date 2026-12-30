@@ -24,6 +24,16 @@ class SesameLock(SesameEntity, LockEntity):
     _attr_name = None
 
     @property
+    def extra_state_attributes(self) -> dict[str, bool] | None:
+        status = self.sesame.status
+        if status is None:
+            return None
+        return {
+            "motor_critical": status.motor_critical,
+            "clutch_failed": status.clutch_failed,
+        }
+
+    @property
     def is_locked(self) -> bool | None:
         status = self.sesame.status
         return status.locked if status else None

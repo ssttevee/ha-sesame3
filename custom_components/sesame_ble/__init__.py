@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from sesame_protocol import Client, Status
 
-from .ble import TRANSPORT_ERRORS, Link
+from .ble import TRANSPORT_ERRORS, Link, MechanicalError
 
 DOMAIN = "sesame_ble"
 PLATFORMS = [Platform.LOCK, Platform.SENSOR]
@@ -50,6 +50,8 @@ class Sesame:
             raise HomeAssistantError("Sesame unavailable")
         try:
             await self.link.command(locked)
+        except MechanicalError as err:
+            raise HomeAssistantError(str(err)) from None
         except TRANSPORT_ERRORS:
             raise HomeAssistantError(
                 "Sesame command unavailable or unconfirmed"

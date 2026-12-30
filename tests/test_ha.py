@@ -258,7 +258,7 @@ class Runtime(IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
         host.drop()
         self.assertEqual(states(), offline)
-        with self.assertRaises(HomeAssistantError):
+        with self.assertRaisesRegex(HomeAssistantError, "unconfirmed"):
             await action
         await asyncio.wait_for(proxy.login.wait(), 1)
         host.status(2)
@@ -274,6 +274,25 @@ class Runtime(IsolatedAsyncioTestCase):
         self.assertTrue(
             all(call.kwargs["connectable"] for call in resolve.call_args_list)
         )
+        action = asyncio.create_task(
+            hass.services.async_call("lock", "lock", {"entity_id": lock}, blocking=True)
+        )
+        async with asyncio.timeout(1):
+            while len(proxy.writes) < 2:
+                await asyncio.sleep(0)
+        proxy.send(bytes([7, 82, 0]))
+        proxy.status(0x2A)
+        with self.assertRaisesRegex(HomeAssistantError, "motor fault"):
+            await action
+        self.assertEqual(states(), ["locked", "50"])
+        self.assertTrue(hass.states.get(lock).attributes["motor_critical"])
+        self.assertFalse(hass.states.get(lock).attributes["clutch_failed"])
+        self.assertTrue(hass.states.get(battery).attributes["low_battery"])
+        proxy.status(0x03)
+        self.assertTrue(hass.states.get(lock).attributes["clutch_failed"])
+        self.assertFalse(hass.states.get(lock).attributes["motor_critical"])
+        self.assertFalse(hass.states.get(battery).attributes["low_battery"])
+        self.assertEqual(len(proxy.writes), 2)
         self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
         proxy.status(2)
         await asyncio.sleep(0.03)

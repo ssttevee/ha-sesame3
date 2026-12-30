@@ -23,6 +23,10 @@ FRAGMENT_TIMEOUT = 5
 TRANSPORT_ERRORS = (BleakError, OSError, EOFError)
 
 
+class MechanicalError(ConnectionError):
+    """An authenticated mechanical indication prevented confirmation."""
+
+
 class Link:
     def __init__(self, protocol: Client, publish: Callable[[Status | None], None]):
         self.protocol = protocol
@@ -38,6 +42,7 @@ class Link:
         self._pending: asyncio.Event | None = None
         self._accepted = False
         self._position: bool | None = None
+        self._mechanical_error: str | None = None
         self._writing: asyncio.Timeout | None = None
         self._online = False
 
@@ -87,17 +92,30 @@ class Link:
         self._pending = asyncio.Event()
         self._accepted = False
         self._position = None
+        self._mechanical_error = None
         try:
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 self._check()
                 packets = self.protocol.lock() if locked else self.protocol.unlock()
                 await self._write(packets)
                 while True:
+                    if self._mechanical_error:
+                        raise MechanicalError(self._mechanical_error)
                     self._check()
                     if self._accepted and self._position is locked:
                         return
                     self._pending.clear()
                     await self._pending.wait()
+        except MechanicalError:
+            # Keep the reported position online only if the reply slot cleared.
+            if not self._accepted:
+                self.invalidate()
+            raise
+        except TRANSPORT_ERRORS:
+            self.invalidate()
+            if self._mechanical_error:
+                raise MechanicalError(self._mechanical_error) from None
+            raise
         except BaseException:
             self.invalidate()
             raise
@@ -148,6 +166,13 @@ class Link:
             if self._online:
                 self.publish(result.event)
             if self._pending:
+                # Multiple notifications may arrive before command() resumes.
+                if result.event.motor_critical:
+                    self._mechanical_error = "Sesame reported a motor fault"
+                elif result.event.clutch_failed and not self._mechanical_error:
+                    self._mechanical_error = (
+                        "Sesame command unconfirmed: clutch flag set"
+                    )
                 self._position = result.event.locked
                 self._pending.set()
         elif isinstance(result.event, Reply) and self._pending:
