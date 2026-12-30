@@ -26,6 +26,9 @@ class Runtime(IsolatedAsyncioTestCase):
         (Path(directory) / "custom_components").symlink_to(
             Path("custom_components").resolve()
         )
+        await Runtime.start_core(self, directory)
+
+    async def start_core(self, directory):
         hass = self.hass = HomeAssistant(str(Path(directory).resolve()))
         hass.config.skip_pip = True
         loader.async_setup(hass)

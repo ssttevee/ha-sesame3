@@ -70,9 +70,9 @@ class Lab(unittest.TestCase):
             bundle.extractall(tmp)
 
         # Change only the fixture import, never the extracted integration.
-        for name in ("test_ble.py", "test_ha.py", "test_onboarding.py"):
-            data = (Path("tests") / name).read_text()
-            (tmp / name).write_text(
+        for path in Path("tests").glob("test_*.py"):
+            data = path.read_text()
+            (tmp / path.name).write_text(
                 data.replace(
                     "from sesame_protocol import Client",
                     "from custom_components.sesame_ble._vendor.sesame_protocol import Client",

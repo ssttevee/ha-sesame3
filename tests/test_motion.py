@@ -98,6 +98,18 @@ class Motion(IsolatedAsyncioTestCase):
         self.peer.send(bytes([7, 82, 0]))
         await task
 
+    async def test_single_range_flags_override_interior_travel(self):
+        self.settings()
+        task = await self.start()
+        for position, flag, expected in ((0, 0x02, "locked"), (30, 0x04, "unlocked")):
+            with self.subTest(flag=flag):
+                self.push(position, 100, flag)
+                self.assertIsNone(self.runtime.link.moving_to_locked)
+                self.assertEqual(self.lock.state, expected)
+        self.push(100, 100, 2)
+        self.peer.send(bytes([7, 82, 0]))
+        await task
+
     async def test_reversed_calibration_and_disconnect(self):
         self.settings(-100, -50)
         task = await self.start()

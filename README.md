@@ -2,7 +2,7 @@
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
 
-## HAOS lab ZIP (Core 2026.12.2)
+## HAOS lab ZIP (Sesame BLE 0.3.0, protocol 0.2.0, Core 2026.12.2)
 
 Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `648e3f477922f636ae239ea294aceab259cf01e9`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
 
@@ -49,6 +49,28 @@ Tests start real Core registries, load the custom manifest and exercise the disc
 
 For a separate disposable Core development instance, install the verified wheel in **the interpreter running Core** (`uv pip install --python /path/to/core/bin/python "$WHEEL"`), place `custom_components/sesame_ble` under that instance's `config/custom_components/` and restart Core. The manifest intentionally leaves `requirements` empty: Bluetooth supplies Bleak and bleak-retry-connector, and Core must not try to fetch a similarly named protocol package. Reinstall the local wheel if the environment is replaced. Copying the folder alone is insufficient; this is not an HAOS installation method.
 
+## Automation events
+
+Use **Event received** (`event.received`) with one of the lock's two event entities. Select the event types you want, rather than triggering on a restored state or on availability.
+
+- **Lock position change** (`locked`, `unlocked`) reports a change between distinct, unambiguous endpoints in one authenticated session. The first known endpoint after setup, reload or reconnect sets a baseline. Both/neither flags, repeated reports and battery changes don't trigger it. A reported position is not a successful command or evidence of who moved the lock, even during a fault.
+- **Home Assistant command** (`lock_confirmed`, `unlock_confirmed`) reports a request through this integration only after acceptance and fresh matching status. It can confirm an already-reached position. It does not identify a person or prove the command caused movement. One request can produce both kinds of event; use only one for a single notification.
+
+Example trigger (replace the target with your entity ID):
+
+```yaml
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: event.front_door_home_assistant_command
+    options:
+      event_type: [unlock_confirmed]
+```
+
+The last event timestamp stays visible offline. HA can record event times, types and normal entity metadata; these may reveal occupancy. No actor, tag, key, packet or scanner data is added. Observing is passive after login, including when no commands are issued. There is no backfill.
+
+**Why not read history?** The [Android OS3 SDK](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/base/CHSesameOS3LockBase.kt#L148-L168) and [iOS OS3 SDK](https://github.com/CANDY-HOUSE/SesameSDK_iOS_with_DemoApp/blob/73ab5c103531b2d09597396b77a9456cf76f8de2/Sources/SesameSDK/Ble/SesameOS3/CHSesameOS3LockBase.swift#L100-L126) request history with `01`, conditionally upload it and issue a separate delete using the first four bytes as record ID after upload succeeds. This shows explicit deletion in the sync path, not that a read alone leaves firmware queue state or another client's sync unaffected. The integration neither requests nor deletes or uploads history. Live status cannot distinguish a manual turn from app, accessory or automatic operation.
+
 ## Bench diagnostics
 
 **Low battery** and **Motor fault** are enabled binary sensors. Use their `on` state to notify: replace the batteries for a low-battery flag; inspect the mechanism and verify position before another command for a motor fault. They mirror authenticated flags, not latched alarms. A clear status clears them. The existing lock and percentage entities keep their unique IDs and attributes.
@@ -67,7 +89,7 @@ With HA Bluetooth enabled, use the discovered Sesame BLE card or Add Integration
 
 **Import instead of typing:** In the Sesame app display the existing owner or manager share QR. Use a trusted offline scanner to copy the text, not to open it. Paste the complete `ssm://UI?t=sk&sk=…&l=…&n=…` URL or its URL-decoded Base64 `sk` payload into the same password field. No image upload, link fetching, guest access, claiming or reset. Do not paste shares into online QR tools. Clear the clipboard afterwards. Only the address, local secret and available model number are saved as entry data, never the link, shared name or UUID.
 
-The [OS3 share format](https://github.com/homy-newfs8/esphome-sesame3/blob/main/docs/README.md) uses 39 bytes. The model (first byte) and UUID (last 16 bytes) must match the selected lock’s Bluetooth advertisement before login. If HA has no matching advertisement, bring the lock in range or use the hexadecimal secret. The device page shows Sesame 5, 5 Pro or 5 US when identified; older entries without metadata show the family until reconfigured.
+The 39-byte [OS3 share format](https://github.com/homy-newfs8/esphome-sesame3/blob/main/docs/README.md) is based on third-party documentation and the [pysesame-ble 0.1.3 parser](https://pypi.org/project/pysesame-ble/0.1.3/#files), which reads the UUID from the last 16 bytes. We tested synthetic shares, not an app-generated QR. The model (first byte) and UUID must match the selected lock’s Bluetooth advertisement before login. If HA has no matching advertisement, bring the lock in range or use the hexadecimal secret. The device page shows Sesame 5, 5 Pro or 5 US when identified; older entries without metadata show the family until reconfigured.
 
 **Read-only monitoring** is optional at setup and under Configure. It blocks new lock and unlock commands from the UI, services and automations before any command packet is made. Authentication still writes login packets; push updates continue. Changing the option takes effect without reconnecting and cannot undo a command already sent. This is an HA policy, not a limited-privilege key.
 
