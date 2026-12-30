@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from sesame_protocol import Client, Status
+from sesame_protocol import Client, Settings, Status
 
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
 
@@ -29,7 +29,11 @@ class Sesame:
         self.reconnects = 0
         self.last_failure: Failure | None = None
 
-    def publish(self, status: Status | None) -> None:
+    def publish(self, status: Status | Settings | None) -> None:
+        if isinstance(status, Settings):
+            # Recompute motion without advancing the last status timestamp.
+            self._notify()
+            return
         if status is None:
             self.session_start = None
             if self.link and self.link.failure:
@@ -42,6 +46,9 @@ class Sesame:
                 self.session_start = now
             self.last_status = now
         self.status = status
+        self._notify()
+
+    def _notify(self) -> None:
         for listener in tuple(self.listeners):
             listener()
 

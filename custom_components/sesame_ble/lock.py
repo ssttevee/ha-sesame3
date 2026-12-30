@@ -38,6 +38,16 @@ class SesameLock(SesameEntity, LockEntity):
         status = self.sesame.status
         return status.locked if status else None
 
+    @property
+    def is_locking(self) -> bool:
+        link = self.sesame.link
+        return link is not None and link.moving_to_locked is True
+
+    @property
+    def is_unlocking(self) -> bool:
+        link = self.sesame.link
+        return link is not None and link.moving_to_locked is False
+
     async def async_lock(self, **kwargs: Any) -> None:
         await self.sesame.command(True)
 
