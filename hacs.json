@@ -2,5 +2,6 @@
   "name": "Sesame BLE",
   "homeassistant": "2026.12.2",
   "zip_release": true,
+  "hide_default_branch": true,
   "filename": "sesame_ble.zip"
 }
