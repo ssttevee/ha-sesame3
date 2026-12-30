@@ -4,14 +4,14 @@ Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (O
 
 ## HAOS lab ZIP (Core 2026.12.2)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with the approved commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `11b3899a0d5d1c3b65523a853492d7515cc038d8`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `5d26fe83b49c15b9a621b64831ded9951c53e365`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
 
 ```sh
 set -eu
 export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl}
-export LAB_ZIP=dist/sesame-ble-haos-11b3899.zip
+export LAB_ZIP=dist/sesame-ble-haos-5d26fe8.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' da2fd845c0687d45c564ae2bd9bbc0e0b386460abd9c04b9847a5eed7d3eb8ad "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' 3ffd0e5eee097d81c696fa907a774c73a07a4982394599ffd7e2430b8c61d6fe "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -48,6 +48,28 @@ Tests start real Core registries, load the custom manifest and exercise the disc
 ## Local development setup
 
 For a separate disposable Core development instance, install the verified wheel in **the interpreter running Core** (`uv pip install --python /path/to/core/bin/python "$WHEEL"`), place `custom_components/sesame_ble` under that instance's `config/custom_components/` and restart Core. The manifest intentionally leaves `requirements` empty: Bluetooth supplies Bleak and bleak-retry-connector, and Core must not try to fetch a similarly named protocol package. Reinstall the local wheel if the environment is replaced. Copying the folder alone is insufficient; this is not an HAOS installation method.
+
+## Automation events
+
+Use **Event received** (`event.received`) with one of the lock's two event entities. Select the event types you want, rather than triggering on a restored state or on availability.
+
+- **Lock position change** (`locked`, `unlocked`) reports a change between distinct, unambiguous endpoints in one authenticated session. The first known endpoint after setup, reload or reconnect sets a baseline. Both/neither flags, repeated reports and battery changes don't trigger it. A reported position is not a successful command or evidence of who moved the lock, even during a fault.
+- **Home Assistant command** (`lock_confirmed`, `unlock_confirmed`) reports a request through this integration only after acceptance and fresh matching status. It can confirm an already-reached position. It does not identify a person or prove the command caused movement. One request can produce both kinds of event; use only one for a single notification.
+
+Example trigger (replace the target with your entity ID):
+
+```yaml
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: event.front_door_home_assistant_command
+    options:
+      event_type: [unlock_confirmed]
+```
+
+The last event timestamp stays visible offline. HA can record event times, types and normal entity metadata; these may reveal occupancy. No actor, tag, key, packet or scanner data is added. Observing is passive after login, including when no commands are issued. There is no backfill.
+
+**Why not read history?** The [Android OS3 SDK](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/base/CHSesameOS3LockBase.kt#L148-L168) and [iOS OS3 SDK](https://github.com/CANDY-HOUSE/SesameSDK_iOS_with_DemoApp/blob/73ab5c103531b2d09597396b77a9456cf76f8de2/Sources/SesameSDK/Ble/SesameOS3/CHSesameOS3LockBase.swift#L100-L126) request history with `01`, conditionally upload it and issue a separate delete using the first four bytes as record ID after upload succeeds. This shows explicit deletion in the sync path, not that a read alone leaves firmware queue state or another client's sync unaffected. The integration neither requests nor deletes or uploads history. Live status cannot distinguish a manual turn from app, accessory or automatic operation.
 
 ## Bench diagnostics
 
