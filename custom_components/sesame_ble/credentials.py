@@ -33,7 +33,8 @@ def parse_secret(value: str, advertisement: bytes) -> str:
             raise CredentialError("invalid_share")
         value = fields.get("sk", "")
 
-    # OS3 app share: model, secret, six metadata bytes, device UUID.
+    # OS3 app share (Android KeyQrCodeFG / iOS URL+Sesame2):
+    # model[1], secret[16], public field[4], index[2], UUID[16].
     if not re.fullmatch("[A-Za-z0-9+/]{52}", value):
         raise CredentialError("invalid_secret")
     payload = b64decode(value, validate=True)

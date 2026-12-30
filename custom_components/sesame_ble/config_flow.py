@@ -1,5 +1,6 @@
 """Validate existing credentials over a short-lived connection before saving."""
 
+import asyncio
 import re
 from contextlib import nullcontext
 
@@ -13,6 +14,8 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    FileSelector,
+    FileSelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -22,6 +25,7 @@ from sesame_protocol import Client
 from . import DOMAIN, READ_ONLY, SesameEntry
 from .ble import TRANSPORT_ERRORS, Failure, Link
 from .credentials import MODELS, CredentialError, parse_secret
+from .qr import read_upload
 
 PASSWORD = TextSelector(
     TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
@@ -105,16 +109,31 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             address = self._address or user_input.get("address", "").strip().upper()
+            value = user_input.get("secret", "")
+            upload = user_input.get("qr_image")
+            if upload:
+                # Consume even on invalid addresses, conflicting input or duplicates.
+                decoded = await asyncio.shield(
+                    self.hass.async_add_executor_job(read_upload, self.hass, upload)
+                )
+                if value:
+                    errors["base"] = "choose_one"
+                elif decoded is None:
+                    errors["qr_image"] = "invalid_image"
+                else:
+                    value = decoded
+            elif not value:
+                errors["base"] = "choose_one"
             if not ADDRESS.fullmatch(address):
                 errors["address"] = "invalid_address"
-            else:
+            if not errors:
                 # A pending discovery card must not block manual setup.
                 if not entry:
                     await self.async_set_unique_id(address, raise_on_progress=False)
                     self._abort_if_unique_id_configured()
-                data, errors = await self._validate(
-                    address, user_input["secret"], entry
-                )
+                data, errors = await self._validate(address, value, entry)
+                if upload and "secret" in errors:
+                    errors["qr_image"] = errors.pop("secret")
                 if not errors:
                     if entry:
                         return self.async_update_reload_and_abort(
@@ -127,7 +146,10 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                         options={READ_ONLY: user_input.get(READ_ONLY, False)},
                     )
         fields = {} if self._address else {vol.Required("address"): str}
-        fields[vol.Required("secret")] = PASSWORD
+        fields[vol.Optional("secret")] = PASSWORD
+        fields[vol.Optional("qr_image")] = FileSelector(
+            FileSelectorConfig(accept="image/png")
+        )
         if not entry:
             fields[
                 vol.Required(
