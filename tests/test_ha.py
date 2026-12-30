@@ -355,6 +355,77 @@ class Runtime(IsolatedAsyncioTestCase):
         self.assertFalse(runtime.listeners)
         self.assertFalse(proxy.is_connected)
 
+    async def test_missing_disconnect(self):
+        from custom_components.sesame_ble import ble
+
+        probe, proxy, host, final = Peer(), Peer(b"PROX"), Peer(b"HOST"), Peer(b"LAST")
+
+        async def connect(cls, device, *args, **kwargs):
+            return await device.connect(cls, device, *args, **kwargs)
+
+        self.enterContext(patch.object(ble, "establish_connection", connect))
+        resolve = self.enterContext(
+            patch.object(
+                bluetooth,
+                "async_ble_device_from_address",
+                side_effect=[probe, proxy, None, host, final],
+            )
+        )
+        self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.01))
+        self.enterContext(patch.object(ble, "LINK_CHECK_INTERVAL", 0.005))
+        result = await self.flow.async_init(DOMAIN, context={"source": "user"})
+        data = {"address": ADDRESS, "secret": KEY.hex()}
+        setup = asyncio.create_task(self.flow.async_configure(result["flow_id"], data))
+        await asyncio.wait_for(probe.login.wait(), 1)
+        probe.status(2)
+        entry = (await setup)["result"]
+        await self.hass.async_block_till_done()
+        await asyncio.wait_for(proxy.login.wait(), 1)
+        proxy.status(2)
+        await asyncio.sleep(0)
+        runtime = entry.runtime_data
+        (lock,) = self.hass.states.async_entity_ids("lock")
+        last = runtime.last_status
+        # Many accelerated check intervals; even a very old status is valid.
+        runtime.last_status = last - timedelta(days=90)
+        await asyncio.sleep(0.08)
+        self.assertEqual(self.hass.states.get(lock).state, "locked")
+        self.assertEqual(runtime.last_status, last - timedelta(days=90))
+        self.assertEqual(resolve.call_count, 2)
+        self.assertEqual(len(proxy.writes), 1)
+
+        old = runtime.link
+        proxy.is_connected = False  # no callback, no command or notification
+        await asyncio.wait_for(old.closed.wait(), 1)
+        self.assertEqual(runtime.last_failure, "disconnected")
+        self.assertEqual(self.hass.states.get(lock).state, "unavailable")
+        await asyncio.wait_for(host.login.wait(), 1)  # one missing route first
+        self.assertEqual(self.hass.states.get(lock).state, "unavailable")
+        host.status(4)
+        await asyncio.sleep(0)
+        proxy.status(2)
+        proxy.drop()
+        self.assertEqual(self.hass.states.get(lock).state, "unlocked")
+        self.assertEqual(runtime.reconnects, 1)
+
+        action = asyncio.create_task(runtime.command(True))
+        await asyncio.sleep(0)
+        self.assertEqual(len(host.writes), 2)
+        host.is_connected = False
+        with self.assertRaisesRegex(HomeAssistantError, "unconfirmed"):
+            await asyncio.wait_for(action, 1)
+        await asyncio.wait_for(final.login.wait(), 1)
+        final.status(4)
+        await asyncio.sleep(0.03)
+        self.assertEqual(len(final.writes), 1)
+        self.assertEqual(runtime.reconnects, 2)
+        self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+        final.drop()
+        await asyncio.sleep(0.03)
+        self.assertIsNone(runtime.link)
+        self.assertFalse(final.is_connected)
+        self.assertEqual(resolve.call_count, 5)
+
     async def test_runtime(self):
         import bleak
         import bleak_retry_connector

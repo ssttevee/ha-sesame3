@@ -52,7 +52,7 @@ class Sesame:
             try:
                 await self.link.open(hass, self.address)
                 delay = RETRY
-                await self.link.closed.wait()
+                await self.link.wait_closed()
             except TRANSPORT_ERRORS as err:
                 self.link.invalidate(
                     Failure.TIMEOUT

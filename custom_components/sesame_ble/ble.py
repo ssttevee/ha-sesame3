@@ -20,6 +20,7 @@ NOTIFY = "16860003-a5ae-9856-b6d3-dbb4c676993e"
 LOGIN_TIMEOUT = 30
 COMMAND_TIMEOUT = 15
 FRAGMENT_TIMEOUT = 5
+LINK_CHECK_INTERVAL = 10
 # A closed D-Bus socket can surface as EOFError outside establish_connection.
 TRANSPORT_ERRORS = (BleakError, OSError, EOFError)
 
@@ -111,6 +112,16 @@ class Link:
             self._check()
             self._online = True
             self.publish(self.protocol.status)
+
+    async def wait_closed(self) -> None:
+        """Catch missed callbacks using local Bleak state, never notification age."""
+        assert self.device is not None  # Only after open() succeeds.
+        while not self.closed.is_set():
+            try:
+                await asyncio.wait_for(self.closed.wait(), LINK_CHECK_INTERVAL)
+            except TimeoutError:
+                if not self.closed.is_set() and not self.device.is_connected:
+                    self.invalidate(Failure.DISCONNECTED)
 
     async def command(self, locked: bool) -> None:
         # Reject overlap rather than queueing intent across a disconnect.
