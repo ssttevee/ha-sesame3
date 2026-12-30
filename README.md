@@ -4,14 +4,14 @@ Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (O
 
 ## HAOS lab ZIP (Core 2026.12.2)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with the approved commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `11b3899a0d5d1c3b65523a853492d7515cc038d8`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `648e3f477922f636ae239ea294aceab259cf01e9`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
 
 ```sh
 set -eu
 export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl}
-export LAB_ZIP=dist/sesame-ble-haos-11b3899.zip
+export LAB_ZIP=dist/sesame-ble-haos-648e3f4.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' da2fd845c0687d45c564ae2bd9bbc0e0b386460abd9c04b9847a5eed7d3eb8ad "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' c149a66ef9d88d98f66ff712f50aff5bb0b12c077cc084e446106dc6c712e574 "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
