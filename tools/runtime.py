@@ -43,6 +43,10 @@ def check_ids(ids, expected):
         "test_registration.Registration.test_restart_does_not_resume_or_save_review",
         "test_calibration.Calibration.test_first_calibration",
         "test_calibration.Calibration.test_read_only",
+        "test_calibration.Calibration.test_capture_blocks_settings_and_clock",
+        "test_touch.Accessory.test_manual_only",
+        "test_extras.Extras.test_readback",
+        "test_qr.Upload.test_upload",
     }
     if missing := required.difference(ids):
         raise SystemExit(f"Missing coverage: {sorted(missing)}")

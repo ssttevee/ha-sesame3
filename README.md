@@ -2,6 +2,14 @@
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
 
+## Experimental Touch monitoring · hardware UNTESTED
+
+With Bluetooth enabled, choose Add Integration → Sesame BLE. Enter the accessory's own fixed MAC and existing 32-digit hex local secret (not a PIN or lock key). Check **Confirm Touch monitoring** and submit. Requires a matching connectable advertisement and authenticated status. No auto-discovery, share import, registration or pairing for Touch. Disable or remove the entry to stop monitoring; this never deletes device credentials.
+
+Touch (10), Touch Pro (9), Touch 2 (25) and Touch 2 Pro (26) expose card and fingerprint counts, plus optional reported voltage. Only Pro models expose a passcode count. These are aggregate status pushes, not verified inventory or live access events. HA may record counts and their timing. No lock controls, credential lists, names, PINs or biometric records. A connection slot is required. Only login writes are sent, even after reconnect or options changes.
+
+Use the manufacturer app for credential changes. The protocol's experimental Pro add/delete operations are deliberately **not** exposed: HA service inputs can reach events and automation traces, and a masked form does not guarantee redaction. No PIN input, action, panel or credential synchronization. Hardware and firmware variants are unverified; see the protocol README for wire references and assumptions.
+
 ## Offline compatibility check (development HEAD)
 
 This branch needs the matching sibling protocol checkout, **not** the old 0.2.0 release wheel. From the integration root with committed integration changes, a populated uv cache and the clean `.venv-lab` described below, run:

@@ -65,6 +65,19 @@ class Calibration(IsolatedAsyncioTestCase):
         )
         self.assertFalse(self.commands)
 
+    async def test_capture_blocks_settings_and_clock(self):
+        await self.begin()
+        runtime = self.entry.runtime_data
+        with self.assertRaises(HomeAssistantError):
+            await runtime.set_auto_lock(60)
+        with self.assertRaises(HomeAssistantError):
+            await runtime.sync_clock()
+        await self.capture()
+        self.peer.send(pack("<BBhhh", 8, 80, 0, 0, 60))
+        result = await self.submit(confirm=True)
+        self.assertEqual(result["reason"], "calibration_expired")
+        self.assertFalse(self.commands)
+
     async def test_first_calibration(self):
         self.assertEqual((await self.begin())["step_id"], "capture_locked")
         with self.assertRaises(HomeAssistantError):

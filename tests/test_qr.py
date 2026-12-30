@@ -104,6 +104,7 @@ class Upload(IsolatedAsyncioTestCase):
                 self.assertNotIn(private, str(form))
         self.ad.return_value = None
         for inputs, error in [
+            ({"touch": True, "qr_image": self.upload(png(URL))}, "invalid_share"),
             ({"qr_image": self.upload(png(URL))}, "missing_advertisement"),
             ({}, "choose_one"),
             ({"secret": KEY.hex(), "qr_image": self.upload(png(URL))}, "choose_one"),

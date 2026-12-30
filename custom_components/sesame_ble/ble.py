@@ -21,6 +21,8 @@ from sesame_protocol import (
     Reply,
     Settings,
     Status,
+    TouchClient,
+    TouchStatus,
 )
 
 SERVICE = "0000fd81-0000-1000-8000-00805f9b34fb"
@@ -66,8 +68,8 @@ class MechanicalError(ConnectionError):
 class Link:
     def __init__(
         self,
-        protocol: Client,
-        publish: Callable[[Status | Settings | None], None],
+        protocol: Client | TouchClient,
+        publish: Callable[[Status | TouchStatus | Settings | None], None],
         settings_changed: Callable[[], None] | None = None,
     ):
         self.protocol = protocol
@@ -149,7 +151,15 @@ class Link:
 
     def check_idle(self) -> None:
         self._check()
-        if not self._online or self._pending or not self.protocol.ready:
+        self._check_slot()
+
+    def _check_slot(self) -> None:
+        if (
+            isinstance(self.protocol, TouchClient)
+            or not self._online
+            or self._pending
+            or not self.protocol.ready
+        ):
             raise ConnectionError
 
     async def wait_settings(self) -> Settings:
@@ -180,7 +190,8 @@ class Link:
 
     async def command(self, locked: bool) -> None:
         await self._execute(
-            self.protocol.lock if locked else self.protocol.unlock, locked=locked
+            lambda: self.protocol.lock() if locked else self.protocol.unlock(),
+            locked=locked,
         )
 
     async def set_auto_lock(self, seconds: int) -> None:
@@ -197,12 +208,9 @@ class Link:
         delay: int | None = None,
     ) -> None:
         # Reject overlap rather than queueing intent across a disconnect.
-        if (
-            not self._online
-            or self._pending
-            or not self.protocol.ready
-            or self.calibration is not None
-        ):
+        # Check transport inside the try so silent disconnects invalidate the link.
+        self._check_slot()
+        if self.calibration is not None:
             raise ConnectionError
         self._pending = asyncio.Event()
         self._intent = locked
@@ -323,7 +331,11 @@ class Link:
         if result.writes:
             self._login = result.writes
             self._challenge.set()
-        if isinstance(result.event, Status):
+        if isinstance(result.event, TouchStatus):
+            self._fresh.set()
+            if self._online:
+                self.publish(result.event)
+        elif isinstance(result.event, Status):
             self.sample_time = monotonic()
             self._fresh.set()
             if self._online:
