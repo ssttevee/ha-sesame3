@@ -1,0 +1,186 @@
+"""One single-use link per connection. All callbacks run on the HA loop."""
+
+import asyncio
+from collections.abc import Callable
+from contextlib import suppress
+
+import bleak
+from bleak.backends.characteristic import BleakGATTCharacteristic
+from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
+from bleak_retry_connector import establish_connection
+from homeassistant.components import bluetooth
+from homeassistant.core import HomeAssistant
+from sesame_protocol import Client, ProtocolError, Reply, Status
+
+SERVICE = "0000fd81-0000-1000-8000-00805f9b34fb"
+WRITE = "16860002-a5ae-9856-b6d3-dbb4c676993e"
+NOTIFY = "16860003-a5ae-9856-b6d3-dbb4c676993e"
+LOGIN_TIMEOUT = 30
+COMMAND_TIMEOUT = 15
+FRAGMENT_TIMEOUT = 5
+
+
+class Link:
+    def __init__(self, protocol: Client, publish: Callable[[Status | None], None]):
+        self.protocol = protocol
+        self.publish = publish
+        self.device: bleak.BleakClient | None = None
+        self.tx: BleakGATTCharacteristic
+        self.closed = asyncio.Event()
+        self._challenge = asyncio.Event()
+        self._fresh = asyncio.Event()
+        self._login: tuple[bytes, ...] = ()
+        self._partial: asyncio.TimerHandle | None = None
+        self.invalid = False
+        self._pending: asyncio.Event | None = None
+        self._accepted = False
+        self._position: bool | None = None
+        self._writing: asyncio.Timeout | None = None
+        self._online = False
+
+    async def open(self, hass: HomeAssistant, address: str) -> None:
+        def resolve() -> BLEDevice:
+            current = bluetooth.async_ble_device_from_address(
+                hass, address, connectable=True
+            )
+            if current is None:
+                raise ConnectionError
+            return current
+
+        device = resolve()
+        async with asyncio.timeout(LOGIN_TIMEOUT):
+            self.device = await establish_connection(
+                # HA installs its proxy-aware wrapper at Bluetooth setup.
+                bleak.BleakClient,
+                device,
+                address,
+                disconnected_callback=self._disconnected,
+                max_attempts=1,
+                use_services_cache=False,
+                ble_device_callback=resolve,
+            )
+            self._check()
+            service = self.device.services.get_service(SERVICE)
+            if service is None:
+                raise ConnectionError
+            # Last write object wins: some firmware has a dead first duplicate.
+            chars = {char.uuid: char for char in service.characteristics}
+            if WRITE not in chars or NOTIFY not in chars:
+                raise ConnectionError
+            self.tx = chars[WRITE]
+            await self.device.start_notify(chars[NOTIFY], self._receive)
+            await self._challenge.wait()
+            await self._write(self._login)
+            await self._fresh.wait()
+            self._check()
+            self._online = True
+            self.publish(self.protocol.status)
+
+    async def command(self, locked: bool) -> None:
+        # Reject overlap rather than queueing intent across a disconnect.
+        if not self._online or self._pending or not self.protocol.ready:
+            raise ConnectionError
+        self._pending = asyncio.Event()
+        self._accepted = False
+        self._position = None
+        try:
+            async with asyncio.timeout(COMMAND_TIMEOUT):
+                self._check()
+                packets = self.protocol.lock() if locked else self.protocol.unlock()
+                await self._write(packets)
+                while True:
+                    self._check()
+                    if self._accepted and self._position is locked:
+                        return
+                    self._pending.clear()
+                    await self._pending.wait()
+        except BaseException:
+            self.invalidate()
+            raise
+        finally:
+            self._pending = None
+
+    def _check(self) -> None:
+        if self.closed.is_set() or not self.device or not self.device.is_connected:
+            raise ConnectionError
+
+    async def _write(self, packets: tuple[bytes, ...]) -> None:
+        for packet in packets:
+            self._check()
+            assert self.device is not None
+            # The enclosing login/command deadline bounds the write. Also
+            # interrupt a stuck backend on loss, without cancelling HA's caller.
+            try:
+                async with asyncio.timeout(None) as writing:
+                    self._writing = writing
+                    await self.device.write_gatt_char(self.tx, packet, response=False)
+            except TimeoutError:
+                if self.closed.is_set():
+                    raise ConnectionError from None
+                raise
+            finally:
+                self._writing = None
+
+    def _receive(self, char: BleakGATTCharacteristic, data: bytearray) -> None:
+        if self.closed.is_set():
+            return
+        try:
+            result = self.protocol.feed(bytes(data))
+        except ProtocolError:
+            self.invalid = True
+            self.invalidate()
+            return
+        if data[0] >> 1:
+            self._cancel_partial()
+        elif self._partial is None:
+            self._partial = asyncio.get_running_loop().call_later(
+                FRAGMENT_TIMEOUT, self.invalidate
+            )
+        if result.writes:
+            self._login = result.writes
+            self._challenge.set()
+        if isinstance(result.event, Status):
+            self._fresh.set()
+            if self._online:
+                self.publish(result.event)
+            if self._pending:
+                self._position = result.event.locked
+                self._pending.set()
+        elif isinstance(result.event, Reply) and self._pending:
+            if result.event.result:
+                self.invalidate()
+                return
+            self._accepted = True
+            self._pending.set()
+
+    def _cancel_partial(self) -> None:
+        if self._partial:
+            self._partial.cancel()
+            self._partial = None
+
+    def _disconnected(self, device: bleak.BleakClient) -> None:
+        if self.device is None or self.device is device:
+            self.invalidate()
+
+    def invalidate(self) -> None:
+        if self.closed.is_set():
+            return
+        self.closed.set()
+        if self._writing and not self._writing.expired():
+            self._writing.reschedule(0)
+        self._online = False
+        if self._pending:
+            self._pending.set()
+        self._challenge.set()
+        self._fresh.set()
+        self._cancel_partial()
+        self.protocol.disconnect()
+        self.publish(None)
+
+    async def close(self) -> None:
+        self.invalidate()
+        if self.device:
+            with suppress(BleakError, OSError):
+                async with asyncio.timeout(5):
+                    await self.device.disconnect()

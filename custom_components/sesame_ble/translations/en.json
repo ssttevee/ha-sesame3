@@ -1,0 +1,24 @@
+{
+  "title": "Sesame BLE",
+  "config": {
+    "flow_title": "Sesame {address}",
+    "step": {
+      "user": {
+        "title": "Connect an existing Sesame lock",
+        "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret. The lock must be reachable for verification.",
+        "data": {"address": "Bluetooth address", "secret": "Local secret"}
+      }
+    },
+    "error": {
+      "invalid_address": "Enter a Bluetooth address with six colon-separated hexadecimal pairs.",
+      "invalid_secret": "Enter exactly 32 hexadecimal digits.",
+      "invalid_auth": "Authentication or protocol verification failed. Check the secret and lock model.",
+      "cannot_connect": "No verified status received. Check Bluetooth coverage, connection slots and credentials."
+    },
+    "abort": {
+      "already_configured": "This lock is already configured.",
+      "already_in_progress": "Setup for this lock is already in progress.",
+      "not_supported": "Not a supported connectable Sesame lock."
+    }
+  }
+}

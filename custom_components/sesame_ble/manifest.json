@@ -1,0 +1,16 @@
+{
+  "domain": "sesame_ble",
+  "name": "Sesame BLE",
+  "bluetooth": [
+    {"manufacturer_id": 1370, "manufacturer_data_start": [5], "connectable": true},
+    {"manufacturer_id": 1370, "manufacturer_data_start": [7], "connectable": true},
+    {"manufacturer_id": 1370, "manufacturer_data_start": [16], "connectable": true}
+  ],
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["bluetooth"],
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "0.1.0"
+}
