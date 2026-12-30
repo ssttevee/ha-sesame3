@@ -85,7 +85,7 @@ class Runtime(IsolatedAsyncioTestCase):
         info = NS(
             address=ADDRESS,
             connectable=True,
-            manufacturer_data={0x055A: b"\x05" + bytes(18)},
+            manufacturer_data={0x055A: b"\x05\0\1" + bytes(range(16))},
         )
         pending = await self.flow.async_init(
             DOMAIN, context={"source": "bluetooth"}, data=info

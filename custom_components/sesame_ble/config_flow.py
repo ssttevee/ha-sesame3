@@ -63,6 +63,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             not discovery_info.connectable
             or len(data) < 19
             or data[0] not in MODELS
+            or data[3:19] in (bytes(16), b"\xff" * 16)
             or not ADDRESS.fullmatch(address)
         ):
             return self.async_abort(reason="not_supported")
@@ -71,7 +72,38 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(address)
         self._abort_if_unique_id_configured()
         self.context["title_placeholders"] = {"address": address}
+        if not data[2] & 1:
+            return await self.async_step_registration()
         return await self.async_step_user()
+
+    async def async_step_registration(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        """Review only. No safe recovery contract for a lost registration reply."""
+        if not self._address or not self._advertisement:
+            return self.async_abort(reason="not_supported")
+        if user_input is not None and user_input.get("possession") is True:
+            self._abort_if_unique_id_configured()
+            info = bluetooth.async_last_service_info(
+                self.hass, self._address, connectable=True
+            )
+            if (
+                not info
+                or not info.connectable
+                or info.address.upper() != self._address
+                or info.manufacturer_data.get(0x055A) != self._advertisement
+            ):
+                return self.async_abort(reason="registration_changed")
+            return self.async_abort(reason="registration_unavailable")
+        return self.async_show_form(
+            step_id="registration",
+            data_schema=vol.Schema({vol.Required("possession", default=False): bool}),
+            errors={} if user_input is None else {"possession": "confirm_possession"},
+            description_placeholders={
+                "model": MODELS[self._advertisement[0]],
+                "address": self._address,
+            },
+        )
 
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
         return await self._credentials("user", user_input)
@@ -148,6 +180,8 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         adv = info.manufacturer_data.get(0x055A, b"") if info else self._advertisement
         if adv and (len(adv) < 19 or adv[0] not in MODELS):
             return {}, {"base": "unsupported_model"}
+        if adv and not adv[2] & 1:
+            return {}, {"base": "needs_setup"}
         if adv and entry and entry.data.get("model", adv[0]) != adv[0]:
             return {}, {"base": "wrong_lock"}
         try:
