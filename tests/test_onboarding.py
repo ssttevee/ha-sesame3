@@ -140,6 +140,7 @@ class Onboarding(IsolatedAsyncioTestCase):
             for private in (value, "private-name", QR, KEY.hex()):
                 self.assertNotIn(private, str(result))
         self.assertFalse(self.peers)
+        self.ad.return_value = NS(manufacturer_data={})
         result = await self.flow.async_configure(form["flow_id"], {"secret": QR})
         entry = result["result"]
         await self.hass.async_block_till_done()
@@ -148,8 +149,14 @@ class Onboarding(IsolatedAsyncioTestCase):
         await self.hass.config_entries.async_unload(entry.entry_id)
 
     async def test_manual_retry_keeps_monitor_policy(self):
+        await self.check_manual_retry(None)
+
+    async def test_manual_without_manufacturer_data(self):
+        await self.check_manual_retry(NS(manufacturer_data={}))
+
+    async def check_manual_retry(self, info):
         self.routes()
-        self.ad.return_value = None
+        self.ad.return_value = info
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
         form = await self.flow.async_configure(
             form["flow_id"], {"address": ADDRESS, "secret": URL, "read_only": True}
@@ -232,6 +239,12 @@ class Onboarding(IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.states.get(self.lock).state, "locked")
 
     async def test_reauth(self):
+        await self.check_reauth(bytes([7, 2, 0, 1, 2, 3, 4]))
+
+    async def test_reauth_short_rejection(self):
+        await self.check_reauth(bytes([7, 2, 5]))
+
+    async def check_reauth(self, reply):
         entry = await self.create(read_only=True)
         original = self.identity(entry)
         self.hass.config_entries.async_update_entry(
@@ -239,7 +252,7 @@ class Onboarding(IsolatedAsyncioTestCase):
         )
 
         async def bad_login(peer, *args, **kwargs):
-            peer.send(bytes([7, 2, 0, 1, 2, 3, 4]))
+            peer.send(reply)
 
         with (
             patch.object(Peer, "write_gatt_char", bad_login),
@@ -262,6 +275,7 @@ class Onboarding(IsolatedAsyncioTestCase):
             self.assertEqual(result["errors"], {"base": "invalid_auth"})
             self.assertNotIn("cd" * 16, str(result))
             self.assertEqual(entry.data["secret"], "ab" * 16)
+        self.ad.return_value = NS(manufacturer_data={})
         result = await self.flow.async_configure(fid, {"secret": KEY.hex()})
         self.assertEqual(result["reason"], "reauth_successful")
         await self.hass.async_block_till_done()

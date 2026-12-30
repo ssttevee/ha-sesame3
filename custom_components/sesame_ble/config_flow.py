@@ -147,8 +147,8 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     ) -> tuple[dict, dict]:
         info = bluetooth.async_last_service_info(self.hass, address, connectable=True)
         adv = self._advertisement
-        if info is not None:
-            adv = parse_advertisement(info.manufacturer_data.get(0x055A, b""))
+        if info is not None and 0x055A in info.manufacturer_data:
+            adv = parse_advertisement(info.manufacturer_data[0x055A])
             if adv is None:
                 return {}, {"base": "unsupported_model"}
         if adv:
