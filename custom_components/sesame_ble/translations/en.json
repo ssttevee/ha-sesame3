@@ -14,22 +14,58 @@
       "motor_fault": {"name": "Motor fault"}
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Lock control",
+        "description": "Read-only keeps status updates and blocks new lock and unlock commands, including automations. It cannot cancel a command already sent.",
+        "data": {"read_only": "Read-only monitoring"}
+      }
+    }
+  },
+  "issues": {
+    "connection": {
+      "title": "Bluetooth connection to {name} failed repeatedly",
+      "description": "Check battery power, Bluetooth coverage and free connection slots on the host or active proxy. Close other clients. Sesame BLE retries automatically. If you changed the local key, use Reconfigure."
+    },
+    "protocol": {
+      "title": "Unexpected Bluetooth messages from {name}",
+      "description": "Check that this is a Sesame 5, 5 Pro or 5 US. Close other clients and check signal quality. If it persists, review the redacted diagnostics. Do not share keys, links or packets."
+    }
+  },
   "config": {
     "flow_title": "Sesame {address}",
     "step": {
       "user": {
         "title": "Connect an existing Sesame lock",
-        "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret. The lock must be reachable for verification.",
-        "data": {"address": "Bluetooth address", "secret": "Local secret"}
+        "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret, or paste the owner or manager QR text (ssm://UI share URL or its decoded sk field). Verification requires Bluetooth. Read-only blocks lock and unlock commands.",
+        "data": {"address": "Bluetooth address", "secret": "Local secret or share text", "read_only": "Read-only monitoring"}
+      },
+      "reauth_confirm": {
+        "title": "Verify the local key",
+        "description": "Login verification failed repeatedly for {address}. Check the lock and enter its current hexadecimal secret or owner or manager QR text. The entry will be updated only after verification.",
+        "data": {"secret": "Local secret or share text"}
+      },
+      "reconfigure": {
+        "title": "Replace the local key",
+        "description": "Enter the hexadecimal secret or owner or manager QR text for {address}. Verification briefly disconnects monitoring. The address and entities will not change.",
+        "data": {"secret": "Local secret or share text"}
       }
     },
     "error": {
       "invalid_address": "Enter a Bluetooth address with six colon-separated hexadecimal pairs.",
-      "invalid_secret": "Enter exactly 32 hexadecimal digits.",
-      "invalid_auth": "Authentication or protocol verification failed. Check the secret and lock model.",
-      "cannot_connect": "No verified status received. Check Bluetooth coverage, connection slots and credentials."
+      "invalid_secret": "Enter 32 hexadecimal digits, an ssm://UI share URL or the complete Base64 sk value.",
+      "invalid_share": "Use a Sesame 5 family owner or manager key, not a guest link.",
+      "wrong_lock": "The model or device ID does not match this lock. Check the selected address and share.",
+      "missing_advertisement": "No matching Bluetooth advertisement to check the share. Move closer or use the hexadecimal secret.",
+      "unsupported_model": "Select a Sesame 5, 5 Pro or 5 US.",
+      "protocol": "Unexpected Bluetooth response. Check the model and close other clients.",
+      "busy": "Wait for the current lock command to finish before changing the key.",
+      "invalid_auth": "Login verification failed. Check the local key for this lock.",
+      "cannot_connect": "No verified status received. Check Bluetooth coverage and free connection slots."
     },
     "abort": {
+      "unique_id_mismatch": "This entry does not match the lock address.",
       "already_configured": "This lock is already configured.",
       "already_in_progress": "Setup for this lock is already in progress.",
       "not_supported": "Not a supported connectable Sesame lock."

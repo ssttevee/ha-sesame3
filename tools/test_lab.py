@@ -70,7 +70,7 @@ class Lab(unittest.TestCase):
             bundle.extractall(tmp)
 
         # Change only the fixture import, never the extracted integration.
-        for name in ("test_ble.py", "test_ha.py"):
+        for name in ("test_ble.py", "test_ha.py", "test_onboarding.py"):
             data = (Path("tests") / name).read_text()
             (tmp / name).write_text(
                 data.replace(

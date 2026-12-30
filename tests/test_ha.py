@@ -33,6 +33,9 @@ class Runtime(IsolatedAsyncioTestCase):
         await loader.async_get_custom_components(hass)
         await bootstrap.async_load_base_functionality(hass)
         hass.config.components.add("bluetooth")
+        self.enterContext(
+            patch.object(bluetooth, "async_last_service_info", return_value=None)
+        )
         self.flow = hass.config_entries.flow
         self.addAsyncCleanup(hass.async_stop, force=True)
 
