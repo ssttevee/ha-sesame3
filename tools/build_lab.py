@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
-REV = "a44572e9f5693126447183158a2499e8738a04e6"
+REV = "2bb8e925532adb5c5d41d85ab4876f8ba6d2496b"
 ROOT = "custom_components/sesame_ble/"
 VENDOR = ROOT + "_vendor/sesame_protocol/"
 
@@ -21,7 +21,7 @@ def git(*args):
 def build(wheel):
     if (
         sha256(wheel).hexdigest()
-        != "e3c18b2348c8e534c927a41eb632c34fcf6e9cdd813bca28f20d3cd6b32a4192"
+        != "facfc72d6b805b2a63c8c6ff99a6437c1060fd6a2ff2c5cab5092db5fd05e83d"
     ):
         raise SystemExit("Unapproved protocol wheel: SHA256 mismatch")
     files = {ROOT + "LICENSE": git("show", REV + ":LICENSE")}
@@ -38,7 +38,7 @@ def build(wheel):
         for name in ("__init__.py", "py.typed"):
             files[VENDOR + name] = source.read("sesame_protocol/" + name)
         files[VENDOR + "LICENSE"] = source.read(
-            "sesame_protocol-0.1.0.dist-info/licenses/LICENSE"
+            "sesame_protocol-0.2.0.dist-info/licenses/LICENSE"
         )
 
     result = BytesIO()

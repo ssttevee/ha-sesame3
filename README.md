@@ -4,14 +4,14 @@ Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (O
 
 ## HAOS lab ZIP (Core 2026.12.2)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with the approved commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `a44572e9f5693126447183158a2499e8738a04e6`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
+Build on the workstation, **not** on HAOS. Use a Git checkout with the approved commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `2bb8e925532adb5c5d41d85ab4876f8ba6d2496b`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
 
 ```sh
 set -eu
-export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.1.0-py3-none-any.whl}
-export LAB_ZIP=dist/sesame-ble-haos-a44572e.zip
+export WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl}
+export LAB_ZIP=dist/sesame-ble-haos-2bb8e92.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' 91552e11f6e672055308991ef87937a3e32d5f56dd71af3963ff2e992f21928e "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' b27de5d0f62853fbb004f70e143818f79c6cb03b330802c2ded341648042c433 "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -31,12 +31,12 @@ The test compares two builds and the supplied ZIP, checks every member and rejec
 
 ## Reproduce locally (unbundled source)
 
-Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel**, not a rebuild, from the local `sesame-protocol` project at commit `cd468a2058bd6076572685d0819e988f6d088e88`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
+Use Linux, CPython 3.14 (tested 3.14.9) and `uv` from this checkout. Obtain the **submitted wheel**, not a rebuild, from the local `sesame-protocol` project at commit `cd2b04eb8290ae3647f87a27042b767cee39489d`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
 
 ```sh
 set -eu
-WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.1.0-py3-none-any.whl}
-printf '%s  %s\n' e3c18b2348c8e534c927a41eb632c34fcf6e9cdd813bca28f20d3cd6b32a4192 "$WHEEL" | sha256sum -c -
+WHEEL=${WHEEL:-../sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl}
+printf '%s  %s\n' facfc72d6b805b2a63c8c6ff99a6437c1060fd6a2ff2c5cab5092db5fd05e83d "$WHEEL" | sha256sum -c -
 uv venv --python 3.14 .venv-test
 uv pip install --python .venv-test/bin/python -r requirements-test.txt "$WHEEL"
 uv pip check --python .venv-test/bin/python
@@ -56,3 +56,5 @@ With HA Bluetooth enabled, use the discovered Sesame BLE card or Add Integration
 Each lock holds a connection slot on the host or an active Bluetooth proxy. HA resolves a connectable device on every new link, with reconnect backoff (5–60 seconds). Login and first state have a 30-second deadline; incomplete frames expire after 5 seconds. On reconnect both entities stay unavailable until fresh authenticated status. A manual turn updates the lock and battery estimate; both/neither range flags mean unknown lock state. There is no heartbeat: silence alone cannot distinguish an idle lock from undetected radio loss. A disconnect callback immediately invalidates state.
 
 Only one command can be in flight; overlaps fail rather than queue. Acceptance and a fresh matching physical status in either order are required within 15 seconds, including the write. An unconfirmed command **may have moved the lock**. Check physical state before issuing another command; the integration never resends one. Each connection uses the matching FD81 write characteristic object with the highest GATT handle, including on older duplicate layouts.
+
+The lock state reports position, not command success. During a command, `motor_critical` (0x08) raises a motor fault even at the requested endpoint. `clutch_failed` (0x01) leaves the command unconfirmed because the ESP32 SDK marks this bit unused. Both are lock attributes; a later clear updates the attributes but cannot rescue that command. If the reply is still outstanding, the link resets. A host timeout or disconnect alone does not imply a jam. The battery sensor's `low_battery` (0x20) attribute is independent of estimated percentage and does not prevent confirmation. See the protocol README for SDK and core references.
