@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from contextlib import suppress
 from enum import StrEnum
+from time import monotonic
 
 import bleak
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -12,7 +13,7 @@ from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
-from sesame_protocol import Client, ProtocolError, Reply, Settings, Status
+from sesame_protocol import Client, Endpoints, ProtocolError, Reply, Settings, Status
 
 SERVICE = "0000fd81-0000-1000-8000-00805f9b34fb"
 WRITE = "16860002-a5ae-9856-b6d3-dbb4c676993e"
@@ -65,6 +66,7 @@ class Link:
         self.closed = asyncio.Event()
         self._challenge = asyncio.Event()
         self._fresh = asyncio.Event()
+        self._settings_received = asyncio.Event()
         self._login: tuple[bytes, ...] = ()
         self._partial: asyncio.TimerHandle | None = None
         self._pending: asyncio.Event | None = None
@@ -76,6 +78,8 @@ class Link:
         self._mechanical_error: Failure | None = None
         self._writing: asyncio.Timeout | None = None
         self._online = False
+        self.sample_time = 0.0
+        self.calibration: object | None = None
 
     async def open(self, hass: HomeAssistant, address: str) -> None:
         def resolve() -> BLEDevice:
@@ -131,9 +135,41 @@ class Link:
     def command_pending(self) -> bool:
         return self._pending is not None
 
+    def check_idle(self) -> None:
+        self._check()
+        if not self._online or self._pending or not self.protocol.ready:
+            raise ConnectionError
+
+    async def wait_settings(self) -> Settings:
+        await self._settings_received.wait()
+        self.check_idle()
+        if self.protocol.settings is None:
+            raise ConnectionError
+        return self.protocol.settings
+
+    async def calibrate(self, owner: object, pair: Endpoints) -> None:
+        """One shot. End this session even on acceptance to force real readback."""
+        self.check_idle()
+        if self.calibration is not owner or owner is None:
+            raise ConnectionError
+        self._pending = asyncio.Event()
+        self._accepted = False
+        try:
+            async with asyncio.timeout(COMMAND_TIMEOUT):
+                await self._write(self.protocol.calibrate(pair))
+                while not self._accepted:
+                    self._check()
+                    self._pending.clear()
+                    await self._pending.wait()
+                self._check()
+        finally:
+            self.invalidate()
+            self._pending = None
+
     async def command(self, locked: bool) -> None:
         # Reject overlap rather than queueing intent across a disconnect.
-        if not self._online or self._pending or not self.protocol.ready:
+        self.check_idle()
+        if self.calibration is not None:
             raise ConnectionError
         self._pending = asyncio.Event()
         self._intent = locked
@@ -245,6 +281,7 @@ class Link:
             self._login = result.writes
             self._challenge.set()
         if isinstance(result.event, Status):
+            self.sample_time = monotonic()
             self._fresh.set()
             if self._online:
                 self.moving_to_locked = self._motion(previous, result.event)
@@ -257,10 +294,12 @@ class Link:
                     self._mechanical_error = Failure.CLUTCH
                 self._position = result.event.locked
                 self._pending.set()
-        elif isinstance(result.event, Settings) and self.moving_to_locked is not None:
-            # Do not evaluate an old position against a new calibration.
-            self.moving_to_locked = None
-            self.publish(result.event)
+        elif isinstance(result.event, Settings):
+            self._settings_received.set()
+            if self.moving_to_locked is not None:
+                # Do not evaluate an old position against a new calibration.
+                self.moving_to_locked = None
+                self.publish(result.event)
         elif isinstance(result.event, Reply) and self._pending:
             if result.event.result:
                 self.invalidate(Failure.REJECTED)
@@ -282,6 +321,8 @@ class Link:
             return
         self.failure = failure
         self.closed.set()
+        self._settings_received.set()
+        self.calibration = None
         if self._writing and not self._writing.expired():
             self._writing.reschedule(0)
         self._online = False

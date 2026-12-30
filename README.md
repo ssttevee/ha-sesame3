@@ -2,6 +2,14 @@
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
 
+## Manual calibration (source branch, not the pinned ZIP below)
+
+Requires the companion protocol source with `Endpoints` and `Client.calibrate`. After authentication, open **Configure → Calibrate or replace lock positions**. Save any read-only change separately. Keep the door open, disable device auto-lock and pause automations first. This flow doesn't operate the motor or change the timer. Other controllers and the device itself can still move the lock.
+
+Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away and back if already at an endpoint. Each step needs a new stopped, fault-free reading within 20 seconds. Check the signed positions (either direction is valid), leave the lock unlocked and explicitly confirm. Close before confirmation to cancel. Capture reserves this connection against HA motor commands for up to two minutes; disconnect or expiry invalidates the samples.
+
+Confirmation sends one settings write. After acceptance, monitoring reconnects to verify both settings from a fresh authenticated session. A timeout, disconnect or mismatch can leave the outcome unknown; don't assume the previous settings survived or blindly repeat the write. Verify manually with the door open before restoring automations. No hardware validation yet.
+
 ## HAOS lab ZIP (Sesame BLE 0.3.0, protocol 0.2.0, Core 2026.12.2)
 
 Build on the workstation, **not** on HAOS. Use a Git checkout with the pinned commit in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from `b6886a24084af0f38d8f96e51154b0fb637dfa99`, not the working tree. It checks the wheel SHA256 before opening it, copies its package and license under `_vendor/sesame_protocol`, and rewrites only the integration's protocol imports in the ZIP. It does not install anything. Core and its Bluetooth integration supply the other dependencies.
