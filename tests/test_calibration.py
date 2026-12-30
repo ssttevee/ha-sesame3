@@ -16,7 +16,7 @@ class Calibration(IsolatedAsyncioTestCase):
     routes = test_onboarding.Onboarding.routes
     create = test_onboarding.Onboarding.create
 
-    async def begin(self, previous=(0, 0), read_only=False):
+    async def begin(self, previous=(0, 0), read_only=False, *, initial_position=None):
         self.readback = (-90, 12)
         self.response = 0
         self.commands = []
@@ -41,6 +41,8 @@ class Calibration(IsolatedAsyncioTestCase):
         self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.01))
         self.entry = await self.create(read_only=read_only)
         self.peer = self.peers[-1]
+        if initial_position is not None:
+            self.sample(initial_position)
         self.options = self.hass.config_entries.options
         form = await self.options.async_init(self.entry.entry_id)
         self.fid = form["flow_id"]
@@ -80,6 +82,19 @@ class Calibration(IsolatedAsyncioTestCase):
         await self.capture()
         self.assertEqual((await self.submit(confirm=True))["reason"], "calibrated")
         self.assertEqual(self.commands, [pack("<Bhh", 80, 112, -12)])
+
+    async def test_each_capture_requires_a_new_push(self):
+        await self.begin(initial_position=90)
+        stale = await self.submit()
+        self.assertEqual(stale["step_id"], "capture_locked")
+        self.assertEqual(stale["errors"]["base"], "invalid_sample")
+        self.sample(90)
+        self.assertEqual((await self.submit())["step_id"], "capture_unlocked")
+        reused = await self.submit()
+        self.assertEqual(reused["step_id"], "capture_unlocked")
+        self.assertEqual(reused["errors"]["base"], "invalid_sample")
+        self.options.async_abort(self.fid)
+        self.assertFalse(self.commands)
 
     async def test_invalid_samples_and_cancel(self):
         await self.begin()

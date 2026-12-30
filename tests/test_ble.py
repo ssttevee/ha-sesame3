@@ -107,6 +107,17 @@ class Transport(IsolatedAsyncioTestCase):
         self.assertEqual(len(self.peer.writes), 2)
         return task
 
+    async def test_command_after_silent_disconnect(self):
+        self.peer.status(4)
+        await self.open
+        self.peer.is_connected = False  # No disconnect callback.
+        with self.assertRaises(ConnectionError):
+            await self.link.command(True)
+        self.assertTrue(self.link.closed.is_set())
+        self.assertEqual(self.link.failure, self.ble.Failure.COMMAND_TRANSPORT)
+        self.assertIsNone(self.changes[-1])
+        self.assertEqual(len(self.peer.writes), 1)  # Login only.
+
     async def test_ack_not_cached_state(self):
         task = await self.start_command()
         self.peer.send(bytes([7, 82, 0]))

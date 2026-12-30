@@ -168,8 +168,12 @@ class Link:
 
     async def command(self, locked: bool) -> None:
         # Reject overlap rather than queueing intent across a disconnect.
-        self.check_idle()
-        if self.calibration is not None:
+        if (
+            not self._online
+            or self._pending
+            or not self.protocol.ready
+            or self.calibration is not None
+        ):
             raise ConnectionError
         self._pending = asyncio.Event()
         self._intent = locked
