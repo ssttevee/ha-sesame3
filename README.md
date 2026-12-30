@@ -21,10 +21,18 @@ For existing keys, discovery and credential checks reject unregistered advertise
 
 The SDKs return the lock public key **after** the registration request. A lost reply could leave the lock registered with no recoverable owner key. Saving a client key before sending isn't enough. See `sesame-protocol/REGISTRATION.md` in the sibling project for source links and the safety requirements. This integration has no automatic retry or resume for registration.
 
-- For a known new or reset unit, use manufacturer setup and guided endpoint calibration first. Keep a physical way in, the door open and the mechanism clear. Then import the existing local key; start read-only until positions are verified. If an old entry exists, use Reconfigure with the new key for the same device.
-- If registration was interrupted elsewhere, stop. Do not retry or reset on the strength of a discovery card. Check with the owner, restore a current credential or contact manufacturer support. A previous key or backup may no longer work after reset.
+- Use manufacturer setup first. Keep a physical way in, the door open and the mechanism clear. Import the current local key (Reconfigure for the same device). After verified login, use Configure for manual calibration below. Nothing starts automatically.
+- If registration was interrupted elsewhere, do not retry or reset based on discovery. Check with the owner or manufacturer support. If you own the lock and cannot recover a current key, follow the manufacturer's physical reset and setup instructions for your model. Do not rely on old keys or backups afterward. Recalibrate and make a new encrypted backup.
 - Keep the original owner credential in a password manager. HA has no key export here. The config entry contains the local secret; protect the host and never share `.storage`, share links, packet logs or backup files. After verified import or key changes, make an **encrypted** Home Assistant backup under Settings → System → Backups. Keep a separate offline copy of the emergency kit (including its encryption key) away from the backup. Verify recovery in isolation with Bluetooth and automations disabled. Restore only a trusted backup matching the current registration.
 - Removing the integration, deleting a backup or changing HA access does not revoke copies of the lock credential. For lost or exposed keys use the manufacturer's ownership and revocation procedure. Account for other users, old backups, physical access and recalibration before considering a physical reset.
+
+## Manual calibration
+
+Requires the companion protocol source with `Endpoints` and `Client.calibrate`. After authentication, open **Configure → Calibrate or replace lock positions**. Save any read-only change separately. Keep the door open, disable device auto-lock and pause automations first. This flow doesn't operate the motor or change the timer. Other controllers and the device itself can still move the lock.
+
+Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away and back if already at an endpoint. Each step needs a new stopped, fault-free reading within 20 seconds. Check the signed positions (either direction is valid), leave the lock unlocked and explicitly confirm. Close before confirmation to cancel. Capture reserves this connection against HA motor commands for up to two minutes; disconnect or expiry invalidates the samples.
+
+Confirmation sends one settings write. After acceptance, monitoring reconnects to verify both settings from a fresh authenticated session. A timeout, disconnect or mismatch can leave the outcome unknown; don't assume the previous settings survived or blindly repeat the write. Verify manually with the door open before restoring automations. No hardware validation yet.
 
 ## HAOS lab ZIP (Sesame BLE 0.3.0, protocol 0.2.0, Core 2026.12.2)
 

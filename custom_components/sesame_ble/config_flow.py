@@ -21,6 +21,7 @@ from sesame_protocol import Advertisement, Client, parse_advertisement
 
 from . import DOMAIN, READ_ONLY, SesameEntry
 from .ble import TRANSPORT_ERRORS, Failure, Link
+from .calibration import CalibrationOptions
 from .credentials import MODELS, CredentialError, parse_secret
 
 PASSWORD = TextSelector(
@@ -29,17 +30,24 @@ PASSWORD = TextSelector(
 ADDRESS = re.compile(r"(?:[A-F0-9]{2}:){5}[A-F0-9]{2}")
 
 
-class MonitoringOptions(OptionsFlow):
+class MonitoringOptions(CalibrationOptions):
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         options = self.config_entry.options
         if user_input is not None:
+            if user_input.get("calibrate"):
+                return self.start_calibration(user_input[READ_ONLY])
             return self.async_create_entry(
                 data={**options, READ_ONLY: user_input[READ_ONLY]}
             )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
-                {vol.Required(READ_ONLY, default=options.get(READ_ONLY, False)): bool}
+                {
+                    vol.Required(
+                        READ_ONLY, default=options.get(READ_ONLY, False)
+                    ): bool,
+                    vol.Optional("calibrate", default=False): bool,
+                }
             ),
         )
 

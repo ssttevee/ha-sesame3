@@ -32,9 +32,32 @@
     "step": {
       "init": {
         "title": "Lock control",
-        "description": "Read-only keeps status updates and blocks new lock and unlock commands, including automations. It cannot cancel a command already sent.",
-        "data": {"read_only": "Read-only monitoring"}
+        "description": "Read-only blocks new commands and calibration. Save policy changes separately. For calibration, keep the door open, disable auto-lock and pause automations first. No motor command will be sent.",
+        "data": {"read_only": "Read-only monitoring", "calibrate": "Calibrate or replace lock positions"}
+      },
+      "capture_locked": {
+        "title": "Turn to locked by hand",
+        "description": "With the door open, turn the thumbturn to fully locked. If already there, move away and back. Wait until stopped, then submit within 20 seconds. Complete both steps and confirm within two minutes. Close to cancel without writing."
+      },
+      "capture_unlocked": {
+        "title": "Turn to unlocked by hand",
+        "description": "Turn fully to unlocked, wait until stopped and submit within 20 seconds. Leave the thumbturn there until verification finishes."
+      },
+      "confirm_calibration": {
+        "title": "Replace positions on {name}?",
+        "description": "Locked: {locked}. Unlocked: {unlocked} (device units). Check that both were captured in the correct order. Confirm within 20 seconds of movement. The lock will briefly disconnect for verification. Leaving this unchecked cancels.",
+        "data": {"confirm": "Write these positions to the lock now"}
       }
+    },
+    "error": {"invalid_sample": "Move away and back to the requested position, wait for a fresh stopped reading and submit promptly. Positions must differ. Check mechanical faults if this persists."},
+    "abort": {
+      "calibration_read_only": "Calibration is blocked in read-only mode. Save any policy change separately.",
+      "calibration_unavailable": "Connect the lock and wait for other operations to finish before starting calibration.",
+      "calibration_expired": "The connection, settings or position changed, or capture expired. Nothing was written. Start again.",
+      "calibration_cancelled": "Calibration cancelled. Nothing was written.",
+      "calibration_rejected": "The lock rejected the positions. No retry was sent.",
+      "calibration_unverified": "The write could not be verified and may have taken effect. Keep the door open and check the settings before operating the lock. No retry was sent.",
+      "calibrated": "Both positions verified after reconnecting. Check them by hand with the door open before resuming automations."
     }
   },
   "issues": {
@@ -87,7 +110,7 @@
     },
     "abort": {
       "registration_changed": "Discovery changed or disappeared. Nothing was sent. Check the physical device and its registration state before continuing.",
-      "registration_unavailable": "A lost registration reply could leave you without the owner key. Home Assistant sent nothing. For a new or reset lock, use manufacturer setup and calibration, then import the existing key and make an encrypted backup. If setup was interrupted, do not repeat it or reset the lock. Recover the current key from the owner or contact manufacturer support.",
+      "registration_unavailable": "Home Assistant sent nothing. A lost registration reply could leave you without an owner key. If interrupted, check with the owner or support before retrying. Owners without a current key can follow the manufacturer's physical reset instructions. Do not rely on old keys or backups after reset. For new or reset locks, use manufacturer setup, import the current key and make an encrypted backup. After verified login, open Configure to calibrate the lock positions.",
       "unique_id_mismatch": "This entry does not match the lock address.",
       "already_configured": "This lock is already configured.",
       "already_in_progress": "Setup for this lock is already in progress.",
