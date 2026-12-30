@@ -89,6 +89,38 @@ class Onboarding(IsolatedAsyncioTestCase):
         self.assertEqual(duplicate["reason"], "already_configured")
         self.assertEqual(len(self.peers), 2)
 
+    async def test_discovery_screening(self):
+        self.routes()
+        for data, reason in (
+            (bytes([7, 1, 0]) + UUID, "needs_setup"),
+            (bytes([7, 0, 2]) + UUID, "needs_setup"),
+            (bytes([7, 0, 1]) + UUID[:-1], "not_supported"),
+            (bytes([8, 0, 1]) + UUID, "not_supported"),
+        ):
+            info = NS(address=ADDRESS, connectable=True, manufacturer_data={0x055A: data})
+            result = await self.flow.async_init(
+                DOMAIN, context={"source": "bluetooth"}, data=info
+            )
+            self.assertEqual(result.get("reason"), reason)
+        self.assertFalse(self.peers)
+
+    async def test_recheck_identity_before_login(self):
+        self.routes()
+        form = await self.flow.async_init(
+            DOMAIN, context={"source": "bluetooth"}, data=ADV
+        )
+        for data, error in (
+            (bytes([7, 0, 0]) + UUID, "needs_setup"),
+            (bytes([7, 0, 1]) + UUID[::-1], "wrong_lock"),
+            (bytes([5, 0, 1]) + UUID, "wrong_lock"),
+            (b"", "unsupported_model"),
+        ):
+            self.ad.return_value = NS(manufacturer_data={0x055A: data})
+            result = await self.flow.async_configure(form["flow_id"], {"secret": KEY.hex()})
+            self.assertEqual(result.get("errors"), {"base": error})
+        self.assertFalse(self.peers)
+        self.flow.async_abort(form["flow_id"])
+
     async def test_discovered_qr(self):
         self.routes()
         form = await self.flow.async_init(

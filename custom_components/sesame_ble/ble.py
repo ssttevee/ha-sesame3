@@ -12,7 +12,14 @@ from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
-from sesame_protocol import Client, ProtocolError, Reply, Settings, Status
+from sesame_protocol import (
+    Client,
+    LoginAuthenticationError,
+    ProtocolError,
+    Reply,
+    Settings,
+    Status,
+)
 
 SERVICE = "0000fd81-0000-1000-8000-00805f9b34fb"
 WRITE = "16860002-a5ae-9856-b6d3-dbb4c676993e"
@@ -224,16 +231,14 @@ class Link:
     def _receive(self, char: BleakGATTCharacteristic, data: bytearray) -> None:
         if self.closed.is_set():
             return
-        # feed resets protocol state on failure; snapshot the phase first.
-        logging_in = bool(self._login) and not self.protocol.authenticated
         try:
             previous = self.protocol.status
             result = self.protocol.feed(bytes(data))
-        except ProtocolError as err:
-            # Pinned 0.2.0 uses one exception for all fatal wire errors.
-            # Never treat malformed frames or post-login loss as bad keys.
-            auth_failed = logging_in and err.args == ("authentication failed",)
-            self.invalidate(Failure.AUTH if auth_failed else Failure.PROTOCOL)
+        except LoginAuthenticationError:
+            self.invalidate(Failure.AUTH)
+            return
+        except ProtocolError:
+            self.invalidate(Failure.PROTOCOL)
             return
         if data[0] >> 1:
             self._cancel_partial()

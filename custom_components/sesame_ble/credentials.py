@@ -4,6 +4,8 @@ import re
 from base64 import b64decode
 from urllib.parse import unquote
 
+from sesame_protocol import Advertisement
+
 MODELS = {5: "Sesame 5", 7: "Sesame 5 Pro", 16: "Sesame 5 US"}
 
 
@@ -11,7 +13,7 @@ class CredentialError(ValueError):
     """Safe form error with a fixed translation key, never a backend message."""
 
 
-def parse_secret(value: str, advertisement: bytes) -> str:
+def parse_secret(value: str, advertisement: Advertisement | None) -> str:
     """Return only the local secret; exceptions contain fixed form error keys."""
     if len(value) > 2048:
         raise CredentialError("invalid_secret")
@@ -39,8 +41,8 @@ def parse_secret(value: str, advertisement: bytes) -> str:
     payload = b64decode(value, validate=True)
     if payload[0] not in MODELS:
         raise CredentialError("invalid_share")
-    if len(advertisement) < 19:
+    if advertisement is None:
         raise CredentialError("missing_advertisement")
-    if payload[0] != advertisement[0] or payload[-16:] != advertisement[3:19]:
+    if payload[0] != advertisement.model or payload[-16:] != advertisement.uuid:
         raise CredentialError("wrong_lock")
     return payload[1:17].hex()

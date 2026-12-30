@@ -17,11 +17,11 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
-from sesame_protocol import Client
+from sesame_protocol import Advertisement, Client, parse_advertisement
 
 from . import DOMAIN, READ_ONLY, SesameEntry
 from .ble import TRANSPORT_ERRORS, Failure, Link
-from .credentials import MODELS, CredentialError, parse_secret
+from .credentials import CredentialError, parse_secret
 
 PASSWORD = TextSelector(
     TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
@@ -47,7 +47,7 @@ class MonitoringOptions(OptionsFlow):
 class SesameFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     _address: str | None = None
-    _advertisement = b""
+    _advertisement: Advertisement | None = None
 
     @staticmethod
     @callback
@@ -57,19 +57,20 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_bluetooth(
         self, discovery_info: bluetooth.BluetoothServiceInfoBleak
     ) -> ConfigFlowResult:
-        data = discovery_info.manufacturer_data.get(0x055A, b"")
+        adv = parse_advertisement(discovery_info.manufacturer_data.get(0x055A, b""))
         address = discovery_info.address.upper()
         if (
             not discovery_info.connectable
-            or len(data) < 19
-            or data[0] not in MODELS
+            or adv is None
             or not ADDRESS.fullmatch(address)
         ):
             return self.async_abort(reason="not_supported")
         self._address = address
-        self._advertisement = data
+        self._advertisement = adv
         await self.async_set_unique_id(address)
         self._abort_if_unique_id_configured()
+        if not adv.registered:
+            return self.async_abort(reason="needs_setup")
         self.context["title_placeholders"] = {"address": address}
         return await self.async_step_user()
 
@@ -145,11 +146,18 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         self, address: str, value: str, entry: SesameEntry | None
     ) -> tuple[dict, dict]:
         info = bluetooth.async_last_service_info(self.hass, address, connectable=True)
-        adv = info.manufacturer_data.get(0x055A, b"") if info else self._advertisement
-        if adv and (len(adv) < 19 or adv[0] not in MODELS):
-            return {}, {"base": "unsupported_model"}
-        if adv and entry and entry.data.get("model", adv[0]) != adv[0]:
-            return {}, {"base": "wrong_lock"}
+        adv = self._advertisement
+        if info is not None:
+            adv = parse_advertisement(info.manufacturer_data.get(0x055A, b""))
+            if adv is None:
+                return {}, {"base": "unsupported_model"}
+        if adv:
+            if not adv.registered:
+                return {}, {"base": "needs_setup"}
+            if self._advertisement and adv != self._advertisement:
+                return {}, {"base": "wrong_lock"}
+            if entry and entry.data.get("model", adv.model) != adv.model:
+                return {}, {"base": "wrong_lock"}
         try:
             secret = parse_secret(value, adv)
         except CredentialError as err:
@@ -176,5 +184,5 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                 await link.close()
         data = {"address": address, "secret": secret}
         if adv:
-            data["model"] = adv[0]
+            data["model"] = adv.model
         return data, {}

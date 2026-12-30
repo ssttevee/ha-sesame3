@@ -85,7 +85,7 @@ class Runtime(IsolatedAsyncioTestCase):
         info = NS(
             address=ADDRESS,
             connectable=True,
-            manufacturer_data={0x055A: b"\x05" + bytes(18)},
+            manufacturer_data={0x055A: b"\x05\0\1" + bytes(range(16))},
         )
         pending = await self.flow.async_init(
             DOMAIN, context={"source": "bluetooth"}, data=info
@@ -330,11 +330,14 @@ class Runtime(IsolatedAsyncioTestCase):
             hass.states.get(ids["cell_voltage"]).attributes["unit_of_measurement"], "V"
         )
         self.assertEqual(state("position"), "-123")
+        self.assertFalse(hasattr(host, "_connected_scanner"))
         self.assertEqual(state("source"), "unknown")
         self.assertEqual(state("reconnects"), "0")
         started = state("session_uptime")
         self.assertIsNotNone(datetime.fromisoformat(started).tzinfo)
+        host._connected_scanner = NS()  # wrapper exists but source is absent
         host.status(2)
+        self.assertEqual(state("source"), "unknown")
         self.assertEqual(state("session_uptime"), started)
         self.assertEqual(state("position"), "0")
         last = state("last_status")

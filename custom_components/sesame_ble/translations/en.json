@@ -67,6 +67,7 @@
       }
     },
     "error": {
+      "needs_setup": "This lock reports it is not registered. Set it up before using an existing key.",
       "invalid_address": "Enter a Bluetooth address with six colon-separated hexadecimal pairs.",
       "invalid_secret": "Enter 32 hexadecimal digits, an ssm://UI share URL or the complete Base64 sk value.",
       "invalid_share": "Use a Sesame 5 family owner or manager key, not a guest link.",
@@ -79,6 +80,7 @@
       "cannot_connect": "No verified status received. Check Bluetooth coverage and free connection slots."
     },
     "abort": {
+      "needs_setup": "This lock reports it is not registered. Set it up before using an existing key.",
       "unique_id_mismatch": "This entry does not match the lock address.",
       "already_configured": "This lock is already configured.",
       "already_in_progress": "Setup for this lock is already in progress.",
