@@ -37,8 +37,18 @@
     "step": {
       "init": {
         "title": "Lock control",
-        "description": "Read-only blocks new lock, unlock, auto-lock, clock and calibration commands, not commands already sent. Save policy changes separately. For calibration, keep the door open, disable auto-lock and pause automations first. No motor command will be sent.",
-        "data": {"read_only": "Read-only monitoring", "calibrate": "Calibrate or replace lock positions"}
+        "description": "Read-only blocks new commands and pauses contact forwarding. It cannot undo writes or stop a device timer. Save policy changes separately. Before calibration, remove the contact, disable auto-lock, pause automations and keep the door open.",
+        "data": {"read_only": "Read-only monitoring", "calibrate": "Calibrate or replace lock positions", "configure_contact": "Set up or remove a virtual Open Sensor"}
+      },
+      "contact": {
+        "title": "Door contact (optional)",
+        "description": "Choose a reliable contact with on = open and off = closed. Clear the field to stop forwarding. This does not reset the lock's persistent delay, cancel a countdown or clear a previous open report. Check the door and lock manually.",
+        "data": {"contact_sensor": "Door contact"}
+      },
+      "confirm_contact": {
+        "title": "Forward {sensor} to {name}?",
+        "description": "The lock may move. Post-close delay (raw): {delay}. If not already 5 seconds, this writes 5 seconds to the lock and reconnects to verify. Ordinary auto-lock ({ordinary} seconds; 0 = off) is unchanged and can compete. The setting persists after removal. No initial sync or replay. A missed open may let the bolt extend; a missed close may leave the door unlocked. Not a safety interlock. Only reports on a detached 5 US were tested, not this sensor mapping.",
+        "data": {"confirm": "Enable forwarding and use the persistent 5-second device delay"}
       },
       "capture_locked": {
         "title": "Turn to locked by hand",
@@ -57,6 +67,9 @@
     "error": {"invalid_sample": "Move away and back to the requested position, wait for a fresh stopped reading and submit promptly. Positions must differ. Check mechanical faults if this persists."},
     "abort": {
       "touch_read_only": "Touch hardware UNTESTED. Monitoring is always read-only. Use the manufacturer app to manage credentials.",
+      "contact_unavailable": "Check the sensor domain, writable policy, connection and device settings. Save policy changes separately.",
+      "contact_cancelled": "Contact setup cancelled. No changes made.",
+      "contact_unverified": "Mapping not saved. The delay may have changed. Check the device settings and door manually. No retry was sent.",
       "calibration_read_only": "Calibration is blocked in read-only mode. Save any policy change separately.",
       "calibration_unavailable": "Connect the lock and wait for other operations to finish before starting calibration.",
       "calibration_expired": "The connection, settings or position changed, or capture expired. Nothing was written. Start again.",

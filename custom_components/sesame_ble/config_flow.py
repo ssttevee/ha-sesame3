@@ -8,12 +8,15 @@ import voluptuous as vol
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
 )
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
     FileSelector,
     FileSelectorConfig,
     TextSelector,
@@ -25,6 +28,7 @@ from pysesame_os3 import Advertisement, parse_advertisement
 from . import DOMAIN, READ_ONLY, TOUCH_MODELS, SesameEntry, make_client
 from .ble import TRANSPORT_ERRORS, Failure, Link
 from .calibration import CalibrationOptions
+from .contact import CONTACT
 from .credentials import MODELS, CredentialError, parse_secret
 from .qr import read_upload
 
@@ -40,6 +44,9 @@ class MonitoringOptions(CalibrationOptions):
         if self.config_entry.data.get("model") in TOUCH_MODELS:
             return self.async_abort(reason="touch_read_only")
         if user_input is not None:
+            if user_input.get("configure_contact"):
+                self._read_only = user_input[READ_ONLY]
+                return await self.async_step_contact()
             if user_input.get("calibrate"):
                 return self.start_calibration(user_input[READ_ONLY])
             return self.async_create_entry(
@@ -53,9 +60,104 @@ class MonitoringOptions(CalibrationOptions):
                         READ_ONLY, default=options.get(READ_ONLY, False)
                     ): bool,
                     vol.Optional("calibrate", default=False): bool,
+                    vol.Optional("configure_contact", default=False): bool,
                 }
             ),
         )
+
+    async def async_step_contact(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        entry = self.config_entry
+        if user_input is None:
+            schema = vol.Schema(
+                {
+                    vol.Optional(CONTACT): EntitySelector(
+                        EntitySelectorConfig(domain="binary_sensor")
+                    )
+                }
+            )
+            return self.async_show_form(
+                step_id="contact",
+                data_schema=self.add_suggested_values_to_schema(schema, entry.options),
+            )
+        sensor = user_input.get(CONTACT)
+        if not sensor:
+            options = dict(entry.options)
+            options.pop(CONTACT, None)
+            return self.async_create_entry(data=options)
+        if (
+            self._read_only
+            or entry.options.get(READ_ONLY)
+            or not sensor.startswith("binary_sensor.")
+            or entry.state is not ConfigEntryState.LOADED
+        ):
+            return self.async_abort(reason="contact_unavailable")
+        link = entry.runtime_data.link
+        if not link or not link.protocol.ops_delay or not link.protocol.settings:
+            return self.async_abort(reason="contact_unavailable")
+        self._contact_link = link
+        self._contact_options = entry.options
+        self._sensor = sensor
+        self._delay = link.protocol.ops_delay
+        self._ordinary = link.protocol.settings.auto_lock_seconds
+        return await self.async_step_confirm_contact()
+
+    async def async_step_confirm_contact(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        entry = self.config_entry
+        if user_input is None:
+            return self.async_show_form(
+                step_id="confirm_contact",
+                description_placeholders={
+                    "name": entry.title,
+                    "sensor": self._sensor,
+                    "delay": str(self._delay.raw),
+                    "ordinary": str(self._ordinary),
+                },
+                data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
+            )
+        if user_input.get("confirm") is not True:
+            return self.async_abort(reason="contact_cancelled")
+        link = self._contact_link
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or entry.disabled_by is not None
+            or entry.options is not self._contact_options
+            or entry.options.get(READ_ONLY)
+            or entry.runtime_data.link is not link
+            or link.calibration is not None
+            or link.protocol.ops_delay != self._delay
+            or not link.protocol.settings
+            or link.protocol.settings.auto_lock_seconds != self._ordinary
+        ):
+            return self.async_abort(reason="contact_unavailable")
+        runtime = entry.runtime_data
+        try:
+            link.check_idle()
+            if self._delay.raw != 5:
+                await link.set_post_close()
+                changed = asyncio.Event()
+                runtime.listeners.add(changed.set)
+                try:
+                    async with asyncio.timeout(55):
+                        while not runtime.status or not runtime.link:
+                            await changed.wait()
+                            changed.clear()
+                        if (await runtime.link.wait_ops()).raw != 5:
+                            raise ConnectionError
+                finally:
+                    runtime.listeners.discard(changed.set)
+            if (
+                entry.state is not ConfigEntryState.LOADED
+                or entry.options is not self._contact_options
+                or entry.runtime_data is not runtime
+            ):
+                raise ConnectionError
+        except TRANSPORT_ERRORS:
+            return self.async_abort(reason="contact_unverified")
+        return self.async_create_entry(data={**entry.options, CONTACT: self._sensor})
 
 
 class SesameFlow(ConfigFlow, domain=DOMAIN):

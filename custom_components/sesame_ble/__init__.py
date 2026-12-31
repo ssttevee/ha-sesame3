@@ -193,8 +193,11 @@ def clear_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
+    from . import contact
+
     entry.runtime_data = Sesame(entry.data["address"], entry.data["secret"], entry)
     await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
+    contact.setup(hass, entry)
     entry.async_create_background_task(
         hass, entry.runtime_data.run(hass), "Sesame BLE link"
     )

@@ -1,6 +1,7 @@
 """One single-use link per connection. All callbacks run on the HA loop."""
 
 import asyncio
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from enum import StrEnum
@@ -15,8 +16,10 @@ from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from pysesame_os3 import (
     Client,
+    ContactReply,
     Endpoints,
     LoginAuthenticationError,
+    OpsDelay,
     ProtocolError,
     Reply,
     Settings,
@@ -81,6 +84,8 @@ class Link:
         self._challenge = asyncio.Event()
         self._fresh = asyncio.Event()
         self._settings_received = asyncio.Event()
+        self._ops_received = asyncio.Event()
+        self._released = asyncio.Event()
         self._login: tuple[bytes, ...] = ()
         self._partial: asyncio.TimerHandle | None = None
         self._pending: asyncio.Event | None = None
@@ -188,6 +193,41 @@ class Link:
             self.invalidate()
             self._pending = None
 
+    async def set_post_close(self) -> None:
+        await self._execute(lambda: self.protocol.set_ops_delay(5))
+        # Some firmware only publishes the setting during login.
+        self.invalidate()
+
+    async def wait_ops(self) -> OpsDelay:
+        await self._ops_received.wait()
+        self.check_idle()
+        if not isinstance(self.protocol, Client) or not self.protocol.ops_delay:
+            raise ConnectionError
+        return self.protocol.ops_delay
+
+    async def wait_slot(self) -> None:
+        while self._pending:
+            self._check()
+            self._released.clear()
+            await self._released.wait()
+
+    async def report_contact(self, opened: bool) -> None:
+        """Reserve through GATT write, not through a hypothetical reply."""
+        self.check_idle()
+        if self.calibration is not None or not isinstance(self.protocol, Client):
+            raise ConnectionError
+        self._pending = asyncio.Event()
+        try:
+            async with asyncio.timeout(2):
+                await self._write(self.protocol.report_contact(opened))
+                self._check()
+        except BaseException:
+            self.invalidate(Failure.COMMAND_TRANSPORT)
+            raise
+        finally:
+            self._pending = None
+            self._released.set()
+
     async def command(self, locked: bool) -> None:
         await self._execute(
             lambda: self.protocol.lock() if locked else self.protocol.unlock(),
@@ -261,6 +301,7 @@ class Link:
             raise
         finally:
             self._pending = None
+            self._released.set()
             self._intent = None
             self.moving_to_locked = None
 
@@ -349,6 +390,13 @@ class Link:
                     self._mechanical_error = Failure.CLUTCH
                 self._position = result.event.locked
                 self._pending.set()
+        elif isinstance(result.event, OpsDelay):
+            self._ops_received.set()
+        elif isinstance(result.event, ContactReply):
+            if result.event.result:
+                logging.getLogger(__name__).warning(
+                    "Contact report rejected; verify door and lock manually"
+                )
         elif isinstance(result.event, Settings):
             self._settings_received.set()
             if not self._online:
@@ -382,6 +430,8 @@ class Link:
             return
         self.failure = failure
         self.closed.set()
+        self._ops_received.set()
+        self._released.set()
         self._settings_received.set()
         self.calibration = None
         if self._writing and not self._writing.expired():

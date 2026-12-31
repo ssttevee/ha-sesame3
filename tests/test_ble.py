@@ -83,6 +83,23 @@ class Transport(IsolatedAsyncioTestCase):
         self.open = asyncio.create_task(self.link.open(None, ADDRESS))
         await asyncio.wait_for(self.peer.login.wait(), 1)
 
+    async def test_late_contact_reply(self):
+        self.peer.status(2)
+        await self.open
+        await self.link.report_contact(True)
+        self.peer.status(4)
+        await self.link.report_contact(False)
+        task = asyncio.create_task(self.link.command(True))
+        await asyncio.sleep(0)
+        self.peer.send(bytes([7, 90, 0]))
+        self.peer.send(bytes([7, 91, 2]))
+        self.peer.status(2)
+        await asyncio.sleep(0)
+        self.assertFalse(task.done())
+        self.peer.send(bytes([7, 82, 0]))
+        await task
+        self.assertEqual(len(self.peer.writes), 4)
+
     async def test_push(self):
         self.resolve.assert_called_once_with(None, ADDRESS, connectable=True)
         self.assertFalse(self.open.done())

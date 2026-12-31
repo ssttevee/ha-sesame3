@@ -35,6 +35,11 @@ def test_ids(suite):
 def check_ids(ids, expected):
     required = {
         "test_ble.Transport.test_push",
+        "test_ble.Transport.test_late_contact_reply",
+        "test_contact.Contact.test_missed_edges",
+        "test_contact.Contact.test_reversal",
+        "test_contact.Contact.test_reload",
+        "test_contact.Contact.test_setting",
         "test_ha.Runtime.test_discover",
         "test_ha.Runtime.test_optional_sensors",
         "test_onboarding.Onboarding.test_reauth",
