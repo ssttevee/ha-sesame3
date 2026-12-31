@@ -13,7 +13,7 @@ from PIL import Image
 
 WHEEL = Path(
     os.environ.get(
-        "WHEEL", "../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl"
+        "WHEEL", "../sesame-protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl"
     )
 )
 ROOT = "custom_components/sesame_ble/"
@@ -28,7 +28,7 @@ class Lab(unittest.TestCase):
         self.assertIs(config["zip_release"], True)
         self.assertEqual(config["filename"], "sesame_ble.zip")
         self.assertEqual(manifest["domain"], "sesame_ble")
-        self.assertEqual(manifest["version"], "0.6.0")
+        self.assertEqual(manifest["version"], "0.7.0")
         repo = "https://github.com/ssttevee/ha-sesame3"
         for key, url in (("documentation", repo), ("issue_tracker", repo + "/issues")):
             with self.subTest(key=key):
@@ -87,7 +87,7 @@ class Lab(unittest.TestCase):
                     )
             for name in ("__init__.py", "registration.py", "py.typed", "LICENSE"):
                 src = (
-                    "pysesame_os3-0.5.0.dist-info/licenses/"
+                    "pysesame_os3-0.6.0.dist-info/licenses/"
                     if name == "LICENSE"
                     else "pysesame_os3/"
                 )

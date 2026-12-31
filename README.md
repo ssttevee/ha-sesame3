@@ -6,15 +6,31 @@ The installable package is **`sesame_ble.zip`**, not this checkout, a branch, or
 
 After a repository and release are available, open **HACS → ⋮ → Custom repositories**, enter the verified `ha-sesame3` repository URL and choose **Integration**. Download **Sesame BLE** at the tagged version, restart Home Assistant and use **Settings → Devices & services → Add integration → Sesame BLE**. HACS hides `main` because it has no release asset. The manifest’s documentation and issue links point to the planned `ssttevee/ha-sesame3` repository and are not live yet. Until then, use only the verified local package as described below. Keep existing entries when upgrading; do not add them again.
 
-| Core | ha-sesame3 0.6.0 / pysesame-os3 0.5.0 |
+| Core | ha-sesame3 0.7.0 / pysesame-os3 0.6.0 |
 | --- | --- |
 | Before 2026.12.2 | Below the HACS minimum; unsupported |
-| 2026.12.2 (Python 3.14) | Tested with synthetic BLE: clean install, source, extracted package and upgrade from Sesame BLE 0.5.0 |
+| 2026.12.2 (Python 3.14) | Synthetic BLE target for source and extracted package |
 | Later releases | Not yet verified |
 
 ## Scope
 
 Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
+
+## Virtual Open Sensor (optional, off by default)
+
+**Not a safety interlock.** A missed open or reopen can let the bolt extend while the door is open. A missed close can leave it unlocked indefinitely. Keep a physical way in. Do not rely on this feature to secure a door or prevent motor movement.
+
+1. With the mechanism clear, check the contact in Developer Tools → States. Use a reliable `binary_sensor` for this door only: `on` must mean open and `off` closed. Do not use an inverted, stale or unrelated sensor. Check for competing automations, accessories and ordinary auto-lock. Change the ordinary timer separately if appropriate; this feature never does that.
+2. On the connected lock, choose **Configure → Set up or remove a virtual Open Sensor**, then select the entity. Save read-only changes separately. Review the ordinary timer and raw post-close setting (65535 was the original raw value on one test lock, not a recommended delay). Confirm only if you want a persistent **5-second** device delay. If not already 5, HA writes it once and checks acceptance and a new login's readback before saving the mapping. On error, the write may have taken effect: verify manually before trying again.
+3. To change the source, repeat setup. To remove it, **clear the field and submit**. Read-only pauses an existing mapping; turning read-only off resumes it for future changes only. Neither action restores the previous device delay, clears a prior open report nor cancels a running timer. Verify settings independently in the manufacturer app. Remove the mapping before calibration.
+
+HA forwards transitions, not lock commands. The lock owns the countdown. A snapshot is not a transition: startup, reload, reconnect, sensor selection, attribute changes and transitions into or out of restored, unknown or unavailable states do not send a report. While the link is busy, only a still-current edge less than one second old may be dispatched. A reopening supersedes an unsent close, but cannot retract a write. Offline, expired, superseded or uncertain reports are never replayed. Forwarding also stops if the lock no longer reports a 5-second setting. Sensor-side delays or incorrect readings may be indistinguishable from real changes.
+
+**After a gap or when offline:** inspect the actual door and bolt. Keep clear of possible delayed motion. If safe, close and secure the door manually and verify it physically. Check the sensor, connection, device timers and other controllers before relying on future changes. Do not toggle a helper to manufacture a close or assume reconnect repaired the state.
+
+**Evidence:** only a detached Sesame 5 US was exercised with simulated reports, not this HA sensor mapping. Status was observed without a conventional acknowledgement; it does not prove contact receipt. With a 5-second setting, stopped lock motion was observed about 6.35 seconds after close. A reopen suppressed the first return during observation; duplicate closes appeared to restart the delay. The lock was still unlocked after separate BLE and Core gaps until fresh closes. Nothing was observed inside those gaps. Other models and firmware may differ.
+
+**Pi validation after approval (detached bench only):** back up, verify package hash, isolate automations, record original device settings and confirm manual recovery. Check login-only behavior with the mapping absent, then select a known contact, confirm the delay and verify both settings. With the mechanism clear, observe an open/close and a reopen before expiry. Check no synthetic close on reload, reconnect or unavailable → closed. Remove the mapping, restore and verify original device settings independently and check for delayed motion. Stop on unexpected behavior.
 
 ## Experimental Touch monitoring · hardware UNTESTED
 
@@ -30,7 +46,7 @@ Use the matching pysesame-os3 sibling checkout. From the integration root with c
 
 ```sh
 (cd ../sesame-protocol && SOURCE_DATE_EPOCH=1700000000 uv build --offline --wheel --out-dir dist/candidate)
-WHEEL=../sesame-protocol/dist/candidate/pysesame_os3-0.5.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
+WHEEL=../sesame-protocol/dist/candidate/pysesame_os3-0.6.0-py3-none-any.whl .venv-lab/bin/python -B tools/check_compat.py -v
 ```
 
 Use only a trusted local build. The candidate check runs pinned Core against source with that wheel and a temporary extraction of HEAD without a top-level protocol. It requires identical unique test IDs and no skips or expected failures. It does not update release pins or write a deployable archive.
@@ -56,16 +72,16 @@ Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away
 
 Confirmation sends one settings write. After acceptance, monitoring reconnects to verify both settings from a fresh authenticated session. A timeout, disconnect or mismatch can leave the outcome unknown; don't assume the previous settings survived or blindly repeat the write. Verify manually with the door open before restoring automations. No hardware validation yet.
 
-## Build the HACS release asset (Sesame BLE 0.6.0)
+## Build the HACS release asset (Sesame BLE 0.7.0)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with `337705a459c836dc2bf9df0e8395310eb653558c` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
+Build on the workstation, **not** on HAOS. Use a Git checkout with `0c88611fe5bbdd3ec7257a4d974ac1cfe2fb7d8c` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
 
 ```sh
 set -eu
-export WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl}
+export WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl}
 export LAB_ZIP=dist/sesame_ble.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' a2e242ef91b3817c7dc10c0d23715caa139eff425beba50ec84c7f90acf20dda "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' ZIP_DIGEST_PENDING "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -87,12 +103,12 @@ With the previous approved `dist/sesame-ble-haos-0.5.0-fd6a869.zip` available, r
 
 ## Reproduce locally (unbundled source)
 
-Use Linux, CPython 3.14 (tested 3.14.9) and `uv`. Build pysesame-os3 in a clean checkout of `../sesame-protocol` at `af23aa1966898a3604a9ea4b7049b37f5ae5abd5` using setuptools 84.2.1, build 1.6.1 and `SOURCE_DATE_EPOCH=1700000000 python -m build --wheel --no-isolation`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
+Use Linux, CPython 3.14 (tested 3.14.9) and `uv`. Build pysesame-os3 in a clean checkout of `../sesame-protocol` at `07dc9a4767901cace291631ae21837c1ef77868b` using setuptools 84.2.1, build 1.6.1 and `SOURCE_DATE_EPOCH=1700000000 python -m build --wheel --no-isolation`. Set `WHEEL` if stored elsewhere. Ordinary HA dependencies come from the Python index; the protocol package does not.
 
 ```sh
 set -eu
-WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl}
-printf '%s  %s\n' fc43976a60d892ecf6c84a3d5238593aa1d8d4af5d748289ac8235c276799c96 "$WHEEL" | sha256sum -c -
+WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl}
+printf '%s  %s\n' WHEEL_DIGEST_PENDING "$WHEEL" | sha256sum -c -
 uv venv --python 3.14 .venv-test
 uv pip install --python .venv-test/bin/python -r requirements-test.txt "$WHEEL"
 uv pip check --python .venv-test/bin/python
@@ -141,7 +157,7 @@ Use **Download diagnostics** on the integration entry. The integration reports s
 
 ## Device configuration (locks only)
 
-These controls use pysesame-os3 0.5.0. To test from this checkout with Core dependencies already installed, use `PYTHONPATH=../sesame-protocol/src python -B -m unittest discover -s tests`.
+These controls use pysesame-os3 0.6.0. To test from this checkout with Core dependencies already installed, use `PYTHONPATH=../sesame-protocol/src python -B -m unittest discover -s tests`.
 
 - **Auto-lock delay (seconds)** changes the lock itself, not an HA timer. `off` sends zero. The other choices are the [Sesame 5 app presets](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameApp/src/main/java/co/candyhouse/app/ble/LockSettings.kt#L111-L115) from 3 through 3600 seconds. The select shows authenticated mechanical settings only. Missing or unrecognized values stay unknown and block changes. Success requires both acceptance and a new matching settings report, in either order. Firmware that only reports settings on login may apply a change but leave it unconfirmed: check the value after reconnect before acting again.
 - **Sync clock** is a one-shot button. Check HA's host clock first. Pressing sends whole UTC Unix seconds; success means the lock acknowledged the command, not independent verification of its RTC. The [OS3 SDK](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/base/CHSesameOS3LockBase.kt#L119-L124) corrects drift over three seconds on login. The [Hub 3 client login](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/hub3/CHHub3Device.kt#L55-L70) does not establish a Hub-to-lock sync schedule. HA does not assume one: no automatic correction at login, heartbeat or periodic writes.
