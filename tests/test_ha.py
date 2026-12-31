@@ -392,6 +392,7 @@ class Runtime(IsolatedAsyncioTestCase):
         self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.01))
         self.enterContext(patch.object(ble, "LINK_CHECK_INTERVAL", 0.005))
         result = await self.flow.async_init(DOMAIN, context={"source": "user"})
+        await self.flow.async_configure(result["flow_id"], {"next_step_id": "manual"})
         data = {"address": ADDRESS, "secret": KEY.hex()}
         setup = asyncio.create_task(self.flow.async_configure(result["flow_id"], data))
         await asyncio.wait_for(probe.login.wait(), 1)
@@ -478,6 +479,7 @@ class Runtime(IsolatedAsyncioTestCase):
             patch("custom_components.sesame_ble.RETRY", 0.01, create=True)
         )
         result = await self.flow.async_init(DOMAIN, context={"source": "user"})
+        await self.flow.async_configure(result["flow_id"], {"next_step_id": "manual"})
         data = {"address": ADDRESS.lower(), "secret": KEY.hex()}
         setup = asyncio.create_task(self.flow.async_configure(result["flow_id"], data))
         await asyncio.wait_for(probe.login.wait(), 1)

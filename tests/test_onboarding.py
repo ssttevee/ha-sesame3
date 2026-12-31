@@ -166,6 +166,7 @@ class Onboarding(IsolatedAsyncioTestCase):
         self.routes()
         self.ad.return_value = info
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
+        form = await self.flow.async_configure(form["flow_id"], {"next_step_id": "share"})
         form = await self.flow.async_configure(
             form["flow_id"], {"address": ADDRESS, "secret": URL, "read_only": True}
         )

@@ -29,6 +29,16 @@ class ShareSetup(IsolatedAsyncioTestCase):
         )
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
         self.fid = form["flow_id"]
+        self.assertEqual(form["menu_options"], ["share", "manual"])
+        share = await self.submit(next_step_id="share")
+        self.assertNotIn("touch", share["data_schema"].schema)
+
+    async def manual(self):
+        self.flow.async_abort(self.fid)
+        menu = await self.flow.async_init(DOMAIN, context={"source": "user"})
+        self.fid = menu["flow_id"]
+        form = await self.submit(next_step_id="manual")
+        self.assertNotIn("qr_image", form["data_schema"].schema)
 
     async def submit(self, **data):
         return await self.flow.async_configure(self.fid, data)
@@ -76,6 +86,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         await self.saved(await self.submit(action="retry"))
 
     async def test_timeout(self):
+        await self.manual()
         with (
             patch.object(Peer, "status"),
             patch("custom_components.sesame_ble.ble.LOGIN_TIMEOUT", 0.05),
@@ -136,6 +147,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.flow.async_abort(self.fid)
 
     async def test_manual_requires_address(self):
+        await self.manual()
         form = await self.submit(secret=KEY.hex())
         self.assertEqual(form["errors"], {"address": "invalid_address"})
         self.scan.assert_not_called()
@@ -158,7 +170,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         reopened = await self.flow.async_configure(self.fid)
         self.assertEqual(reopened.get("step_id"), "retry")
         self.assertEqual(reopened["errors"], retry["errors"])
-        if step == "user":
+        if step == "discovered":
             await self.submit(action="later")
             reopened = await self.flow.async_configure(self.fid)
             self.assertEqual(reopened.get("step_id"), "paused")
@@ -178,7 +190,8 @@ class ShareSetup(IsolatedAsyncioTestCase):
             DOMAIN, context={"source": "bluetooth"}, data=ADV
         )
         self.fid = form["flow_id"]
-        await self.check_reopen("user")
+        self.assertNotIn("address", form["data_schema"].schema)
+        await self.check_reopen("discovered")
 
     async def test_reauth_reopen(self):
         result = await self.submit(secret=URL, read_only=True)
@@ -234,5 +247,5 @@ class ShareSetup(IsolatedAsyncioTestCase):
     async def test_labels(self):
         path = Path("custom_components/sesame_ble/translations/en.json")
         steps = json.loads(path.read_text())["config"]["step"]
-        for step in ("user", "reauth_confirm", "reconfigure"):
+        for step in ("share", "discovered", "reauth_confirm", "reconfigure"):
             self.assertEqual(steps[step]["data"]["qr_image"], "Upload QR code")

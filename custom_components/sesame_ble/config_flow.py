@@ -233,7 +233,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     def _expired_form(self) -> ConfigFlowResult:
         step = self._expired_step
         self._clear()
-        if not step or (step == "user" and not self._advertisement):
+        if not step or step in ("share", "manual"):
             return self.async_abort(reason="expired")
         return self._form(step, {"base": "expired"}, False)
 
@@ -267,7 +267,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         if not adv.registered:
             self._review_data = bytes(discovery_info.manufacturer_data[0x055A])
             return await self.async_step_registration()
-        return await self.async_step_user()
+        return await self.async_step_discovered()
 
     async def async_step_registration(
         self, user_input: dict | None = None
@@ -299,7 +299,23 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
-        return await self._credentials("user", user_input)
+        if user_input:
+            # Core can also initialize a flow with credentials directly.
+            if user_input.get("touch") or re.fullmatch(
+                r"[a-fA-F0-9]{32}", user_input.get("secret", "")
+            ):
+                return await self.async_step_manual(user_input)
+            return await self.async_step_share(user_input)
+        return self.async_show_menu(step_id="user", menu_options=["share", "manual"])
+
+    async def async_step_discovered(self, user_input=None) -> ConfigFlowResult:
+        return await self._credentials("discovered", user_input)
+
+    async def async_step_share(self, user_input=None) -> ConfigFlowResult:
+        return await self._credentials("share", user_input)
+
+    async def async_step_manual(self, user_input=None) -> ConfigFlowResult:
+        return await self._credentials("manual", user_input)
 
     async def async_step_reauth(self, entry_data: dict) -> ConfigFlowResult:
         # Never use the existing secret as a form default or submission.
@@ -373,7 +389,9 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                 except CredentialError as err:
                     errors[field] = str(err)
                 else:
-                    if touch and credential.identity:
+                    if (touch or step == "manual") and credential.identity:
+                        errors[field] = "manual_secret"
+                    elif step == "share" and not credential.identity and not pending:
                         errors[field] = "invalid_share"
                     elif not address and not credential.identity:
                         errors["address"] = "invalid_address"
@@ -401,12 +419,13 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         fields = {} if self._address else {vol.Optional("address"): str}
         fields[vol.Optional("secret")] = PASSWORD
-        fields[vol.Optional("qr_image")] = FileSelector(
-            FileSelectorConfig(accept="image/png")
-        )
-        if not self._address:
+        if step != "manual":
+            fields[vol.Optional("qr_image")] = FileSelector(
+                FileSelectorConfig(accept="image/png")
+            )
+        if step == "manual":
             fields[vol.Optional("touch", default=touch)] = bool
-        if step == "user":
+        if step in ("manual", "share", "discovered"):
             fields[vol.Required(READ_ONLY, default=read_only)] = bool
         schema = vol.Schema(fields)
         if address and not self._address:
@@ -418,8 +437,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "address": self._address or "AA:BB:CC:DD:EE:FF",
                 "held": (
-                    "A key is held in memory. Leave both key fields blank to reuse it, "
-                    "or enter or upload a replacement. "
+                    "Leave key inputs blank to reuse the temporary key. "
                     if self._pending
                     else ""
                 ),
@@ -437,7 +455,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         choices = {"retry": "Retry", "edit": "Edit"}
         if (
             error == "cannot_connect"
-            and attempt.step == "user"
+            and attempt.step in ("share", "discovered")
             and attempt.credential.identity
         ):
             choices["later"] = "Finish later in this dialog"

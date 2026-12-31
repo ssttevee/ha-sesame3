@@ -51,6 +51,7 @@ class Upload(IsolatedAsyncioTestCase):
     async def test_upload(self):
         self.routes()
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
+        form = await self.flow.async_configure(form["flow_id"], {"next_step_id": "share"})
         self.assertIn("qr_image", form["data_schema"].schema)
         token = self.upload(
             png(URL, logo=True, error_correction=qrcode.constants.ERROR_CORRECT_H)
@@ -74,6 +75,9 @@ class Upload(IsolatedAsyncioTestCase):
     async def test_failures(self):
         self.routes()
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
+
+        form = await self.flow.async_configure(form["flow_id"], {"next_step_id": "share"})
+        self.assertNotIn("touch", form["data_schema"].schema)
 
         def image(size):
             output = BytesIO()
@@ -104,7 +108,6 @@ class Upload(IsolatedAsyncioTestCase):
                 self.assertNotIn(private, str(form))
         self.ad.return_value = None
         for inputs, error in [
-            ({"touch": True, "qr_image": self.upload(png(URL))}, "invalid_share"),
             ({}, "choose_one"),
             ({"qr_image": self.upload(png(URL))}, "missing_advertisement"),
             ({}, "missing_advertisement"),  # Edit reuses the consumed upload's key.

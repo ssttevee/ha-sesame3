@@ -46,6 +46,7 @@ class Accessory(IsolatedAsyncioTestCase):
             )
         )
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
+        form = await self.flow.async_configure(form["flow_id"], {"next_step_id": "manual"})
         data = {"address": ADDRESS, "secret": KEY.hex()}
         self.assertFalse(form["data_schema"](data)["touch"])
         result = await self.flow.async_configure(form["flow_id"], data)
