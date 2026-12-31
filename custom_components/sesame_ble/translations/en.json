@@ -47,8 +47,12 @@
       },
       "confirm_contact": {
         "title": "Forward {sensor} to {name}?",
-        "description": "The lock may move. Post-close delay (raw): {delay}. If not already 5 seconds, this writes 5 seconds to the lock and reconnects to verify. Ordinary auto-lock ({ordinary} seconds; 0 = off) is unchanged and can compete. The setting persists after removal. No initial sync or replay. A missed open may let the bolt extend; a missed close may leave the door unlocked. Not a safety interlock. Only reports on a detached 5 US were tested, not this sensor mapping.",
+        "description": "The lock may move. Post-close delay (raw): {delay}. If not already 5 seconds, this writes 5 seconds once. Check the next login before saving. Ordinary auto-lock ({ordinary} seconds; 0 = off) is unchanged and can compete. The setting persists after removal. No initial sync or replay. A missed open may let the bolt extend; a missed close may leave the door unlocked. Not a safety interlock. Tested only with a simulated contact on a detached 5 US.",
         "data": {"confirm": "Enable forwarding and use the persistent 5-second device delay"}
+      },
+      "verify_contact": {
+        "title": "Check the delay and save {sensor}",
+        "description": "The lock accepted the write. The mapping has not changed yet. Wait for the lock to reconnect, then submit within 5 minutes of acceptance to check both timers and save. If this screen returns, wait and submit again. These checks never repeat the write. Closing cancels setup, not the device setting. Check the door and lock manually."
       },
       "capture_locked": {
         "title": "Turn to locked by hand",

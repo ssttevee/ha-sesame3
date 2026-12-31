@@ -19,7 +19,6 @@ from pysesame_os3 import (
     ContactReply,
     Endpoints,
     LoginAuthenticationError,
-    OpsDelay,
     ProtocolError,
     Reply,
     Settings,
@@ -84,7 +83,6 @@ class Link:
         self._challenge = asyncio.Event()
         self._fresh = asyncio.Event()
         self._settings_received = asyncio.Event()
-        self._ops_received = asyncio.Event()
         self._released = asyncio.Event()
         self._login: tuple[bytes, ...] = ()
         self._partial: asyncio.TimerHandle | None = None
@@ -197,13 +195,6 @@ class Link:
         await self._execute(lambda: self.protocol.set_ops_delay(5))
         # Some firmware only publishes the setting during login.
         self.invalidate()
-
-    async def wait_ops(self) -> OpsDelay:
-        await self._ops_received.wait()
-        self.check_idle()
-        if not isinstance(self.protocol, Client) or not self.protocol.ops_delay:
-            raise ConnectionError
-        return self.protocol.ops_delay
 
     async def wait_slot(self) -> None:
         while self._pending:
@@ -390,8 +381,6 @@ class Link:
                     self._mechanical_error = Failure.CLUTCH
                 self._position = result.event.locked
                 self._pending.set()
-        elif isinstance(result.event, OpsDelay):
-            self._ops_received.set()
         elif isinstance(result.event, ContactReply):
             if result.event.result:
                 logging.getLogger(__name__).warning(
@@ -430,7 +419,6 @@ class Link:
             return
         self.failure = failure
         self.closed.set()
-        self._ops_received.set()
         self._released.set()
         self._settings_received.set()
         self.calibration = None

@@ -3,6 +3,7 @@
 import asyncio
 import re
 from contextlib import nullcontext
+from time import monotonic
 
 import voluptuous as vol
 from homeassistant.components import bluetooth
@@ -97,11 +98,24 @@ class MonitoringOptions(CalibrationOptions):
         if not link or not link.protocol.ops_delay or not link.protocol.settings:
             return self.async_abort(reason="contact_unavailable")
         self._contact_link = link
+        self._contact_runtime = entry.runtime_data
+        self._contact_data = entry.data
         self._contact_options = entry.options
         self._sensor = sensor
         self._delay = link.protocol.ops_delay
         self._ordinary = link.protocol.settings.auto_lock_seconds
         return await self.async_step_confirm_contact()
+
+    def _contact_current(self) -> bool:
+        entry = self.config_entry
+        return (
+            entry.state is ConfigEntryState.LOADED
+            and entry.disabled_by is None
+            and entry.options is self._contact_options
+            and entry.data is self._contact_data
+            and not entry.options.get(READ_ONLY)
+            and entry.runtime_data is self._contact_runtime
+        )
 
     async def async_step_confirm_contact(
         self, user_input: dict | None = None
@@ -122,10 +136,7 @@ class MonitoringOptions(CalibrationOptions):
             return self.async_abort(reason="contact_cancelled")
         link = self._contact_link
         if (
-            entry.state is not ConfigEntryState.LOADED
-            or entry.disabled_by is not None
-            or entry.options is not self._contact_options
-            or entry.options.get(READ_ONLY)
+            not self._contact_current()
             or entry.runtime_data.link is not link
             or link.calibration is not None
             or link.protocol.ops_delay != self._delay
@@ -133,31 +144,50 @@ class MonitoringOptions(CalibrationOptions):
             or link.protocol.settings.auto_lock_seconds != self._ordinary
         ):
             return self.async_abort(reason="contact_unavailable")
-        runtime = entry.runtime_data
         try:
             link.check_idle()
             if self._delay.raw != 5:
                 await link.set_post_close()
-                changed = asyncio.Event()
-                runtime.listeners.add(changed.set)
-                try:
-                    async with asyncio.timeout(55):
-                        while not runtime.status or not runtime.link:
-                            await changed.wait()
-                            changed.clear()
-                        if (await runtime.link.wait_ops()).raw != 5:
-                            raise ConnectionError
-                finally:
-                    runtime.listeners.discard(changed.set)
-            if (
-                entry.state is not ConfigEntryState.LOADED
-                or entry.options is not self._contact_options
-                or entry.runtime_data is not runtime
-            ):
-                raise ConnectionError
+                self._verify_until = monotonic() + 300
+                return await self.async_step_verify_contact()
         except TRANSPORT_ERRORS:
             return self.async_abort(reason="contact_unverified")
         return self.async_create_entry(data={**entry.options, CONTACT: self._sensor})
+
+    async def async_step_verify_contact(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        """Sample the normal reconnect only; never dispatch another command."""
+        if not self._contact_current() or monotonic() >= self._verify_until:
+            return self.async_abort(reason="contact_unverified")
+        runtime = self._contact_runtime
+        link = runtime.link
+        if (
+            user_input is None
+            or not runtime.status
+            or not link
+            or link is self._contact_link
+            or not link.protocol.settings
+            or not link.protocol.ops_delay
+        ):
+            return self.async_show_form(
+                step_id="verify_contact",
+                description_placeholders={"sensor": self._sensor},
+                data_schema=vol.Schema({}),
+            )
+        try:
+            link.check_idle()
+        except TRANSPORT_ERRORS:
+            return self.async_abort(reason="contact_unverified")
+        if (
+            link.calibration is not None
+            or link.protocol.settings.auto_lock_seconds != self._ordinary
+            or link.protocol.ops_delay.raw != 5
+        ):
+            return self.async_abort(reason="contact_unverified")
+        return self.async_create_entry(
+            data={**self._contact_options, CONTACT: self._sensor}
+        )
 
 
 class SesameFlow(ConfigFlow, domain=DOMAIN):

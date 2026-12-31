@@ -111,9 +111,24 @@ class Contact(IsolatedAsyncioTestCase):
         await self.form()
         await self.submit(contact_sensor=DOOR)
         self.assertFalse(self.commands)
-        self.delay = 5
-        result = await self.submit(confirm=True)
+        self.delay = None
+        with patch("custom_components.sesame_ble.config_flow.monotonic") as clock:
+            clock.return_value = 0
+            result = await asyncio.wait_for(self.submit(confirm=True), 1)
+            self.assertEqual(result["step_id"], "verify_contact")
+            runtime = self.entry.runtime_data
+            async with runtime.slot:
+                clock.return_value = 108
+                self.assertIsNone(runtime.status)
+                self.assertEqual((await self.submit())["step_id"], "verify_contact")
+                self.assertNotIn("contact_sensor", self.entry.options)
+            await asyncio.sleep(0.05)
+            self.assertEqual((await self.submit())["step_id"], "verify_contact")
+            self.peers[-1].send(pack("<BBH", 8, 92, 5))
+            clock.return_value = 130
+            result = await self.submit()
         self.assertEqual(result["type"], "create_entry", result)
+        self.assertEqual(self.entry.options["contact_sensor"], DOOR)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
         self.assertEqual(
             self.entry.runtime_data.protocol.settings.auto_lock_seconds, 15
@@ -249,12 +264,74 @@ class Contact(IsolatedAsyncioTestCase):
         self.assertNotIn("contact_sensor", self.entry.options)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
 
-    async def test_mismatch(self):
+    async def pending_setup(self, delay=5):
         await self.begin(65535)
         await self.form()
         await self.submit(contact_sensor=DOOR)
-        self.assertEqual(
-            (await self.submit(confirm=True))["reason"], "contact_unverified"
-        )
+        self.delay = delay
+        self.assertEqual((await self.submit(confirm=True))["step_id"], "verify_contact")
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(self.peers), 3)
         self.assertNotIn("contact_sensor", self.entry.options)
+
+    async def assert_unverified(self):
+        self.assertEqual((await self.submit())["reason"], "contact_unverified")
+        self.assertNotIn("contact_sensor", self.entry.options)
+        self.assertEqual(self.commands, [bytes([92, 5, 0])])
+
+    async def test_mismatch(self):
+        await self.pending_setup(65535)
+        await self.assert_unverified()
+
+    async def test_changed_ordinary_timer(self):
+        await self.pending_setup()
+        self.peers[-1].send(pack("<BBhhh", 8, 80, -90, 30, 0))
+        await self.assert_unverified()
+
+    async def test_expired_readback(self):
+        with patch("custom_components.sesame_ble.config_flow.monotonic") as clock:
+            clock.return_value = 0
+            await self.pending_setup()
+            clock.return_value = 300
+            await self.assert_unverified()
+
+    async def test_cancel_readback(self):
+        await self.pending_setup(None)
+        self.options.async_abort(self.fid)
+        self.peers[-1].send(pack("<BBH", 8, 92, 5))
+        await self.change("on")
+        await self.change("off")
+        self.assertNotIn("contact_sensor", self.entry.options)
+        await self.bind()
+        self.assertEqual(self.commands, [bytes([92, 5, 0])])
+
+    async def test_stale_session(self):
+        await self.pending_setup()
+        self.delay = None
+        self.peers[-1].drop()
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(self.peers), 4)
+        self.assertEqual((await self.submit())["step_id"], "verify_contact")
+        self.assertNotIn("contact_sensor", self.entry.options)
+        self.assertEqual(self.commands, [bytes([92, 5, 0])])
+
+    async def test_read_only_during_readback(self):
+        await self.pending_setup()
+        self.hass.config_entries.async_update_entry(
+            self.entry, options={"read_only": True}
+        )
+        await self.assert_unverified()
+
+    async def test_reload_during_readback(self):
+        await self.pending_setup()
+        await self.hass.config_entries.async_reload(self.entry.entry_id)
+        await self.assert_unverified()
+
+    async def test_mapping_changed_during_readback(self):
+        await self.pending_setup()
+        self.hass.config_entries.async_update_entry(
+            self.entry, options={"contact_sensor": OTHER}
+        )
+        self.assertEqual((await self.submit())["reason"], "contact_unverified")
+        self.assertEqual(self.entry.options["contact_sensor"], OTHER)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
