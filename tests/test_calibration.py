@@ -46,10 +46,42 @@ class Calibration(IsolatedAsyncioTestCase):
         self.options = self.hass.config_entries.options
         form = await self.options.async_init(self.entry.entry_id)
         self.fid = form["flow_id"]
-        return await self.submit(read_only=False, calibrate=True)
+        self.assertEqual(form["menu_options"], ["calibrate", "contact", "access", "info"])
+        return await self.submit(next_step_id="calibrate")
 
     async def submit(self, **data):
-        return await self.options.async_configure(self.fid, data)
+        result = await self.options.async_configure(self.fid, data)
+        if result["type"] == "progress":
+            return await self.finish()
+        return result
+
+    async def finish(self):
+        # Like the frontend: wait for Core's task callback, then refresh, no input.
+        flow = self.options._progress[self.fid]
+        async with asyncio.timeout(2):
+            while flow.cur_step["type"] == "progress":
+                await asyncio.sleep(0.005)
+        self.assertEqual(flow.cur_step["type"], "progress_done")
+        return await self.options.async_configure(self.fid)
+
+    async def test_cancel_uncertain_write(self):
+        await self.begin()
+        await self.capture()
+        self.response = None
+        for data in ({"confirm": True}, {"confirm": True}, None):
+            result = await self.options.async_configure(self.fid, data)
+            self.assertEqual(result["progress_action"], "saving")
+        async with asyncio.timeout(1):
+            while not self.commands:
+                await asyncio.sleep(0)
+        self.options.async_abort(self.fid)
+        await asyncio.sleep(0.05)
+        menu = await self.options.async_init(self.entry.entry_id)
+        info = await self.options.async_configure(menu["flow_id"], {"next_step_id": "info"})
+        self.assertEqual(info["description_placeholders"]["address"], self.entry.unique_id)
+        self.assertNotIn(self.entry.data["secret"], str(info))
+        self.options.async_abort(menu["flow_id"])
+        self.assertEqual(len(self.commands), 1)
 
     def sample(self, position, flags=16):
         self.peer.send(pack("<BBHhhB", 8, 81, 2800, -32768, position, flags))
@@ -63,6 +95,10 @@ class Calibration(IsolatedAsyncioTestCase):
         self.assertEqual(
             review["description_placeholders"]["locked"], str(self.readback[0])
         )
+        self.assertEqual(
+            review["description_placeholders"]["unlocked"], str(self.readback[1])
+        )
+        self.assertFalse(review["data_schema"]({})["confirm"])
         self.assertFalse(self.commands)
 
     async def test_capture_blocks_settings_and_clock(self):

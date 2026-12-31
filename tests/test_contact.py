@@ -5,6 +5,7 @@ from struct import pack
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
+import test_calibration
 import test_onboarding
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from homeassistant.core import CoreState
@@ -18,6 +19,7 @@ class Contact(IsolatedAsyncioTestCase):
     asyncSetUp = test_onboarding.Onboarding.asyncSetUp
     routes = test_onboarding.Onboarding.routes
     create = test_onboarding.Onboarding.create
+    finish = test_calibration.Calibration.finish
 
     async def begin(self, delay=5, read_only=False):
         self.delay = delay
@@ -45,6 +47,7 @@ class Contact(IsolatedAsyncioTestCase):
         self.enterContext(patch.object(Peer, "write_gatt_char", write))
         self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.01))
         self.entry = await self.create(read_only=read_only)
+        self.peers[-1].status(18)
         self.options = self.hass.config_entries.options
         self.hass.set_state(CoreState.running)
         self.set_state = self.hass.states.async_set
@@ -52,7 +55,7 @@ class Contact(IsolatedAsyncioTestCase):
     async def form(self):
         form = await self.options.async_init(self.entry.entry_id)
         self.fid = form["flow_id"]
-        return await self.submit(read_only=False, configure_contact=True)
+        return await self.submit(next_step_id="contact")
 
     async def submit(self, **values):
         return await self.options.async_configure(self.fid, values)
@@ -106,27 +109,30 @@ class Contact(IsolatedAsyncioTestCase):
                     expected = [8, report] if busy else [report]
                     self.assertEqual([body[0] for body in self.commands], expected)
 
+    async def test_stale_or_unsafe_write(self):
+        await self.begin(65535)
+        for flags in (2, 19, 26, 18):
+            await self.form()
+            await self.submit(contact_sensor=DOOR)
+            self.peers[-1].status(flags)
+            if flags == 18:
+                self.entry.runtime_data.link.sample_time -= 30
+            self.assertEqual((await self.submit(confirm=True))["reason"], "contact_unavailable")
+        self.assertFalse(self.commands)
+
     async def test_setting(self):
         await self.begin(65535)
         await self.form()
         await self.submit(contact_sensor=DOOR)
         self.assertFalse(self.commands)
         self.delay = None
-        with patch("custom_components.sesame_ble.config_flow.monotonic") as clock:
-            clock.return_value = 0
-            result = await asyncio.wait_for(self.submit(confirm=True), 1)
-            self.assertEqual(result["step_id"], "verify_contact")
-            runtime = self.entry.runtime_data
-            async with runtime.slot:
-                clock.return_value = 108
-                self.assertIsNone(runtime.status)
-                self.assertEqual((await self.submit())["step_id"], "verify_contact")
-                self.assertNotIn("contact_sensor", self.entry.options)
-            await asyncio.sleep(0.05)
-            self.assertEqual((await self.submit())["step_id"], "verify_contact")
-            self.peers[-1].send(pack("<BBH", 8, 92, 5))
-            clock.return_value = 130
-            result = await self.submit()
+        for _ in range(2):
+            self.assertEqual((await self.submit(confirm=True))["type"], "progress")
+        await asyncio.sleep(0.05)
+        self.assertNotIn("contact_sensor", self.entry.options)
+        self.assertEqual(self.options._progress[self.fid].cur_step["progress_action"], "verify_contact")
+        self.peers[-1].send(pack("<BBH", 8, 92, 5))
+        result = await self.finish()
         self.assertEqual(result["type"], "create_entry", result)
         self.assertEqual(self.entry.options["contact_sensor"], DOOR)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
@@ -247,6 +253,7 @@ class Contact(IsolatedAsyncioTestCase):
         self.assertNotIn("contact_sensor", self.entry.options)
         await self.bind()
         form = await self.options.async_init(self.entry.entry_id)
+        await self.options.async_configure(form["flow_id"], {"next_step_id": "access"})
         await self.options.async_configure(form["flow_id"], {"read_only": True})
         await self.change("off")
         self.assertEqual(self.commands, [b"["])
@@ -258,8 +265,9 @@ class Contact(IsolatedAsyncioTestCase):
         await self.form()
         await self.submit(contact_sensor=DOOR)
         self.reject = True
+        await self.submit(confirm=True)
         self.assertEqual(
-            (await self.submit(confirm=True))["reason"], "contact_unverified"
+            (await self.finish())["reason"], "contact_unverified"
         )
         self.assertNotIn("contact_sensor", self.entry.options)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
@@ -269,13 +277,13 @@ class Contact(IsolatedAsyncioTestCase):
         await self.form()
         await self.submit(contact_sensor=DOOR)
         self.delay = delay
-        self.assertEqual((await self.submit(confirm=True))["step_id"], "verify_contact")
+        self.assertEqual((await self.submit(confirm=True))["type"], "progress")
         await asyncio.sleep(0.05)
         self.assertEqual(len(self.peers), 3)
         self.assertNotIn("contact_sensor", self.entry.options)
 
     async def assert_unverified(self):
-        self.assertEqual((await self.submit())["reason"], "contact_unverified")
+        self.assertEqual((await self.finish())["reason"], "contact_unverified")
         self.assertNotIn("contact_sensor", self.entry.options)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
 
@@ -306,14 +314,23 @@ class Contact(IsolatedAsyncioTestCase):
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
 
     async def test_stale_session(self):
-        await self.pending_setup()
-        self.delay = None
+        await self.pending_setup(None)
         self.peers[-1].drop()
         await asyncio.sleep(0.05)
         self.assertEqual(len(self.peers), 4)
-        self.assertEqual((await self.submit())["step_id"], "verify_contact")
+        self.assertEqual((await self.options.async_configure(self.fid))["type"], "progress")
+        self.options.async_abort(self.fid)
         self.assertNotIn("contact_sensor", self.entry.options)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])
+
+    async def test_disconnect_after_verification(self):
+        await self.pending_setup()
+        flow = self.options._progress[self.fid]
+        async with asyncio.timeout(2):
+            while flow.cur_step["type"] == "progress":
+                await asyncio.sleep(0.005)
+        self.peers[-1].drop()
+        await self.assert_unverified()
 
     async def test_read_only_during_readback(self):
         await self.pending_setup()
@@ -332,6 +349,6 @@ class Contact(IsolatedAsyncioTestCase):
         self.hass.config_entries.async_update_entry(
             self.entry, options={"contact_sensor": OTHER}
         )
-        self.assertEqual((await self.submit())["reason"], "contact_unverified")
+        self.assertEqual((await self.finish())["reason"], "contact_unverified")
         self.assertEqual(self.entry.options["contact_sensor"], OTHER)
         self.assertEqual(self.commands, [bytes([92, 5, 0])])

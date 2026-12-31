@@ -4,7 +4,7 @@ import asyncio
 from time import monotonic
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
 from pysesame_os3 import Endpoints
@@ -34,6 +34,34 @@ async def verify(runtime: Sesame, pair: Endpoints) -> bool:
 class CalibrationOptions(OptionsFlow):
     _link: Link | None = None
     _timer: asyncio.TimerHandle | None = None
+    _write: asyncio.Task[str | None] | None = None
+    _verification: asyncio.Task[str | None] | None = None
+
+    def _save_once(self, write, verify, action: str, finish: str) -> ConfigFlowResult:
+        """Only approval starts a write. Core owns and cancels each progress task."""
+        if self._write is None:
+            self._verify = verify
+            self._action = action
+            self._finish = finish
+            self._write = self.hass.async_create_task(write())
+        return self._progress_result()
+
+    def _progress_result(self) -> ConfigFlowResult:
+        return self.async_show_progress(
+            step_id="saving",
+            progress_action=self._action if self._verification else "saving",
+            progress_task=self._verification or self._write,
+        )
+
+    async def async_step_saving(self, user_input=None) -> ConfigFlowResult:
+        task = self._verification or self._write
+        if not task.done():
+            return self._progress_result()
+        self._reason = task.result()
+        if not self._reason and self._verification is None:
+            self._verification = self.hass.async_create_task(self._verify())
+            return self._progress_result()
+        return self.async_show_progress_done(next_step_id=self._finish)
 
     @callback
     def async_remove(self) -> None:
@@ -47,8 +75,8 @@ class CalibrationOptions(OptionsFlow):
             self._link.calibration = None
         self._link = None
 
-    def start_calibration(self, read_only: bool) -> ConfigFlowResult:
-        if read_only or self.config_entry.options.get(READ_ONLY):
+    async def async_step_calibrate(self, user_input=None) -> ConfigFlowResult:
+        if self.config_entry.options.get(READ_ONLY):
             raise AbortFlow("calibration_read_only")
         runtime = getattr(self.config_entry, "runtime_data", None)
         link = runtime and runtime.link
@@ -59,6 +87,9 @@ class CalibrationOptions(OptionsFlow):
         except ConnectionError:
             raise AbortFlow("calibration_unavailable") from None
         self._owner = link.calibration = object()
+        self._runtime = runtime
+        self._data = self.config_entry.data
+        self._options = self.config_entry.options
         self._link = link
         self._settings = link.protocol.settings
         self._baseline = link.protocol.status
@@ -80,6 +111,11 @@ class CalibrationOptions(OptionsFlow):
         if (
             not link
             or not runtime
+            or self.config_entry.state is not ConfigEntryState.LOADED
+            or self.config_entry.disabled_by is not None
+            or runtime is not self._runtime
+            or self.config_entry.data is not self._data
+            or self.config_entry.options is not self._options
             or runtime.link is not link
             or link.calibration is not self._owner
             or link.protocol.settings != self._settings
@@ -144,18 +180,40 @@ class CalibrationOptions(OptionsFlow):
             return self._review()
         if user_input.get("confirm") is not True:
             return self.async_abort(reason="calibration_cancelled")
+        self._check_position()
+        return self._save_once(
+            self._write_positions, self._verify_positions, "verify_positions", "positions_saved"
+        )
+
+    def _check_position(self) -> Link:
         link = self._current()
         try:
-            if self._sample(link) != self._pair.unlocked:
-                raise ValueError
+            if self._sample(link) == self._pair.unlocked:
+                return link
         except ValueError:
-            return self.async_abort(reason="calibration_expired")
-        runtime = self.config_entry.runtime_data
+            pass
+        raise AbortFlow("calibration_expired")
+
+    async def _write_positions(self) -> str | None:
+        try:
+            link = self._check_position()
+        except AbortFlow as err:
+            return err.reason
         try:
             await link.calibrate(self._owner, self._pair)
-            if await verify(runtime, self._pair):
-                return self.async_abort(reason="calibrated")
         except TRANSPORT_ERRORS:
             if link.failure is Failure.REJECTED:
-                return self.async_abort(reason="calibration_rejected")
-        return self.async_abort(reason="calibration_unverified")
+                return "calibration_rejected"
+            return "calibration_unverified"
+        return None
+
+    async def _verify_positions(self) -> str:
+        try:
+            if await verify(self._runtime, self._pair):
+                return "calibrated"
+        except TRANSPORT_ERRORS:
+            pass
+        return "calibration_unverified"
+
+    async def async_step_positions_saved(self, user_input=None) -> ConfigFlowResult:
+        return self.async_abort(reason=self._reason)

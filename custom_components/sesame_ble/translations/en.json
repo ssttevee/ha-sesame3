@@ -34,36 +34,45 @@
     }
   },
   "options": {
+    "progress": {
+      "saving": "Saving to the lock once. Closing cannot undo the write.",
+      "verify_positions": "Reconnecting and checking both positions. Keep the door open and leave the lock unlocked.",
+      "verify_contact": "Reconnecting and checking both timers automatically (up to 5 minutes). Closing cancels setup, not the device setting."
+    },
     "step": {
       "init": {
-        "title": "Lock control",
-        "description": "Read-only blocks new commands and pauses contact forwarding. It cannot undo writes or stop a device timer. Save policy changes separately. Before calibration, remove the contact, disable auto-lock, pause automations and keep the door open.",
-        "data": {"read_only": "Read-only monitoring", "calibrate": "Calibrate or replace lock positions", "configure_contact": "Set up or remove a virtual Open Sensor"}
+        "title": "Configure lock",
+        "menu_options": {"calibrate": "Calibrate positions", "contact": "Door sensor", "access": "Access", "info": "Device information"}
+      },
+      "access": {
+        "title": "Access",
+        "description": "Read-only blocks new commands and pauses door reports. It cannot undo a write or stop a device timer. Turning it off allows commands and resumes forwarding future door changes. Save here before starting another task.",
+        "data": {"read_only": "Read-only monitoring"}
+      },
+      "info": {
+        "title": "Device information",
+        "description": "{model} · {address}\n\n{status} · {access}\n\nDoor sensor: {contact}\n\nStored positions (device units): locked {locked}, unlocked {unlocked}. A dash means not available. Submit to return."
       },
       "contact": {
-        "title": "Door contact (optional)",
+        "title": "Door sensor",
         "description": "Choose a reliable contact with on = open and off = closed. Clear the field to stop forwarding. This does not reset the lock's persistent delay, cancel a countdown or clear a previous open report. Check the door and lock manually.",
         "data": {"contact_sensor": "Door contact"}
       },
       "confirm_contact": {
         "title": "Forward {sensor} to {name}?",
-        "description": "The lock may move. Post-close delay (raw): {delay}. If not already 5 seconds, this writes 5 seconds once. Check the next login before saving. Ordinary auto-lock ({ordinary} seconds; 0 = off) is unchanged and can compete. The setting persists after removal. No initial sync or replay. A missed open may let the bolt extend; a missed close may leave the door unlocked. Not a safety interlock. Tested only with a simulated contact on a detached 5 US.",
-        "data": {"confirm": "Enable forwarding and use the persistent 5-second device delay"}
-      },
-      "verify_contact": {
-        "title": "Check the delay and save {sensor}",
-        "description": "The lock accepted the write. The mapping has not changed yet. Wait for the lock to reconnect, then submit within 5 minutes of acceptance to check both timers and save. If this screen returns, wait and submit again. These checks never repeat the write. Closing cancels setup, not the device setting. Check the door and lock manually."
+        "description": "The lock may move. Current delay (raw): {delay}. If not already 5 seconds, HA writes once and verifies automatically. For a write, turn by hand with the door open, stop and confirm within 20 seconds. Ordinary auto-lock ({ordinary} s; 0 = off) can compete.\n\nNo initial sync or replay. Missed reports may extend the bolt or leave the door unlocked. Not a safety interlock. Tested only with a simulated contact on a detached 5 US.",
+        "data": {"confirm": "Forward changes and use a persistent 5-second delay"}
       },
       "capture_locked": {
-        "title": "Turn to locked by hand",
-        "description": "With the door open, turn the thumbturn to fully locked. If already there, move away and back. Wait until stopped, then submit within 20 seconds. Complete both steps and confirm within two minutes. Close to cancel without writing."
+        "title": "1 of 3 · Locked position",
+        "description": "Open the door and keep the bolt clear. First remove door forwarding, disable auto-lock and pause automations.\n\nTurn fully to locked by hand. If already there, move away and back. Stop and submit within 20 seconds. Finish all steps within 2 minutes."
       },
       "capture_unlocked": {
-        "title": "Turn to unlocked by hand",
+        "title": "2 of 3 · Unlocked position",
         "description": "Turn fully to unlocked, wait until stopped and submit within 20 seconds. Leave the thumbturn there until verification finishes."
       },
       "confirm_calibration": {
-        "title": "Replace positions on {name}?",
+        "title": "3 of 3 · Save to {name}?",
         "description": "Locked: {locked}. Unlocked: {unlocked} (device units). Check that both were captured in the correct order. Confirm within 20 seconds of movement. The lock will briefly disconnect for verification. Leaving this unchecked cancels.",
         "data": {"confirm": "Write these positions to the lock now"}
       }
@@ -71,10 +80,12 @@
     "error": {"invalid_sample": "Move away and back to the requested position, wait for a fresh stopped reading and submit promptly. Positions must differ. Check mechanical faults if this persists."},
     "abort": {
       "touch_read_only": "Touch hardware UNTESTED. Monitoring is always read-only. Use the manufacturer app to manage credentials.",
-      "contact_unavailable": "Check the sensor domain, writable policy, connection and device settings. Save policy changes separately.",
+      "access_changed": "Settings changed. Reopen Access to review the current mode.",
+      "contact_read_only": "To enable forwarding, open Configure → Access, turn off read-only and save separately.",
+      "contact_unavailable": "Check Bluetooth, the sensor and device settings. Wait for an idle lock without faults. For a delay write, move by hand with the door open and confirm within 20 seconds of stopping.",
       "contact_cancelled": "Contact setup cancelled. No changes made.",
       "contact_unverified": "Mapping not saved. The delay may have changed. Check the device settings and door manually. No retry was sent.",
-      "calibration_read_only": "Calibration is blocked in read-only mode. Save any policy change separately.",
+      "calibration_read_only": "To calibrate, open Configure → Access, turn off read-only and save separately.",
       "calibration_unavailable": "Connect the lock and wait for other operations to finish before starting calibration.",
       "calibration_expired": "The connection, settings or position changed, or capture expired. Nothing was written. Start again.",
       "calibration_cancelled": "Calibration cancelled. Nothing was written.",

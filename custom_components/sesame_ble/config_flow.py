@@ -25,11 +25,11 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
-from pysesame_os3 import Advertisement, parse_advertisement
+from pysesame_os3 import Advertisement, Endpoints, parse_advertisement
 
 from . import DOMAIN, READ_ONLY, TOUCH_MODELS, SesameEntry, make_client
 from .ble import TRANSPORT_ERRORS, Failure, Link
-from .calibration import CalibrationOptions
+from .calibration import SAMPLE_AGE, CalibrationOptions
 from .contact import CONTACT
 from .credentials import MODELS, Credential, CredentialError, parse_credential
 from .qr import read_upload
@@ -42,27 +42,48 @@ ADDRESS = re.compile(r"(?:[A-F0-9]{2}:){5}[A-F0-9]{2}")
 
 class MonitoringOptions(CalibrationOptions):
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
-        options = self.config_entry.options
         if self.config_entry.data.get("model") in TOUCH_MODELS:
             return self.async_abort(reason="touch_read_only")
+        return self.async_show_menu(
+            step_id="init", menu_options=["calibrate", "contact", "access", "info"]
+        )
+
+    async def async_step_info(self, user_input=None) -> ConfigFlowResult:
         if user_input is not None:
-            if user_input.get("configure_contact"):
-                self._read_only = user_input[READ_ONLY]
-                return await self.async_step_contact()
-            if user_input.get("calibrate"):
-                return self.start_calibration(user_input[READ_ONLY])
+            return await self.async_step_init()
+        entry = self.config_entry
+        runtime = getattr(entry, "runtime_data", None)
+        settings = runtime.protocol.settings if runtime and runtime.status else None
+        return self.async_show_form(
+            step_id="info",
+            description_placeholders={
+                "model": MODELS.get(entry.data.get("model"), "Sesame 5 family"),
+                "address": entry.data["address"],
+                "status": "Connected" if runtime and runtime.status else "Offline",
+                "access": "Read-only" if entry.options.get(READ_ONLY) else "Control enabled",
+                "contact": entry.options.get(CONTACT, "—"),
+                "locked": str(settings.lock_position) if settings else "—",
+                "unlocked": str(settings.unlock_position) if settings else "—",
+            },
+            data_schema=vol.Schema({}),
+        )
+
+    async def async_step_access(self, user_input=None) -> ConfigFlowResult:
+        options = self.config_entry.options
+        if user_input is not None:
+            if options is not self._access_options:
+                return self.async_abort(reason="access_changed")
             return self.async_create_entry(
                 data={**options, READ_ONLY: user_input[READ_ONLY]}
             )
+        self._access_options = options
         return self.async_show_form(
-            step_id="init",
+            step_id="access",
             data_schema=vol.Schema(
                 {
                     vol.Required(
                         READ_ONLY, default=options.get(READ_ONLY, False)
                     ): bool,
-                    vol.Optional("calibrate", default=False): bool,
-                    vol.Optional("configure_contact", default=False): bool,
                 }
             ),
         )
@@ -88,10 +109,10 @@ class MonitoringOptions(CalibrationOptions):
             options = dict(entry.options)
             options.pop(CONTACT, None)
             return self.async_create_entry(data=options)
+        if entry.options.get(READ_ONLY):
+            return self.async_abort(reason="contact_read_only")
         if (
-            self._read_only
-            or entry.options.get(READ_ONLY)
-            or not sensor.startswith("binary_sensor.")
+            not sensor.startswith("binary_sensor.")
             or entry.state is not ConfigEntryState.LOADED
         ):
             return self.async_abort(reason="contact_unavailable")
@@ -135,47 +156,75 @@ class MonitoringOptions(CalibrationOptions):
             )
         if user_input.get("confirm") is not True:
             return self.async_abort(reason="contact_cancelled")
+        if not self._contact_ready():
+            return self.async_abort(reason="contact_unavailable")
+        if self._delay.raw == 5:
+            return self.async_create_entry(data={**entry.options, CONTACT: self._sensor})
+        return self._save_once(
+            self._write_delay, self._wait_contact, "verify_contact", "contact_saved"
+        )
+
+    def _contact_ready(self) -> bool:
         link = self._contact_link
         if (
             not self._contact_current()
-            or entry.runtime_data.link is not link
+            or self._contact_runtime.link is not link
             or link.calibration is not None
             or link.protocol.ops_delay != self._delay
             or not link.protocol.settings
             or link.protocol.settings.auto_lock_seconds != self._ordinary
         ):
-            return self.async_abort(reason="contact_unavailable")
+            return False
         try:
             link.check_idle()
             if self._delay.raw != 5:
-                await link.set_post_close()
-                self._verify_until = monotonic() + 300
-                return await self.async_step_verify_contact()
-        except TRANSPORT_ERRORS:
-            return self.async_abort(reason="contact_unverified")
-        return self.async_create_entry(data={**entry.options, CONTACT: self._sensor})
+                if not link.protocol.status or monotonic() - link.sample_time > SAMPLE_AGE:
+                    return False
+                Endpoints.sample(link.protocol.status)
+        except (ConnectionError, ValueError):
+            return False
+        return True
 
-    async def async_step_verify_contact(
-        self, user_input: dict | None = None
-    ) -> ConfigFlowResult:
-        """Sample the normal reconnect only; never dispatch another command."""
-        if not self._contact_current() or monotonic() >= self._verify_until:
-            return self.async_abort(reason="contact_unverified")
+    async def _write_delay(self) -> str | None:
+        if not self._contact_ready():
+            return "contact_unavailable"
+        try:
+            await self._contact_link.set_post_close()
+        except TRANSPORT_ERRORS:
+            return "contact_unverified"
+        self._verify_until = monotonic() + 300
+        return None
+
+    def _readback_link(self) -> Link | None:
         runtime = self._contact_runtime
         link = runtime.link
         if (
-            user_input is None
-            or not runtime.status
+            not runtime.status
             or not link
             or link is self._contact_link
             or not link.protocol.settings
             or not link.protocol.ops_delay
         ):
-            return self.async_show_form(
-                step_id="verify_contact",
-                description_placeholders={"sensor": self._sensor},
-                data_schema=vol.Schema({}),
-            )
+            return None
+        return link
+
+    async def _wait_contact(self) -> str | None:
+        # Late delay notifications do not emit a status event. Inspect only local
+        # login data; never request a BLE read or repeat the approved write.
+        while self._contact_current() and monotonic() < self._verify_until:
+            if self._readback_link():
+                return None
+            await asyncio.sleep(0.25)
+        return "contact_unverified"
+
+    async def async_step_contact_saved(self, user_input=None) -> ConfigFlowResult:
+        if self._reason:
+            return self.async_abort(reason=self._reason)
+        if not self._contact_current() or monotonic() >= self._verify_until:
+            return self.async_abort(reason="contact_unverified")
+        link = self._readback_link()
+        if not link:
+            return self.async_abort(reason="contact_unverified")
         try:
             link.check_idle()
         except TRANSPORT_ERRORS:

@@ -330,6 +330,7 @@ class Onboarding(IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.states.get(self.lock).state, "unlocked")
         options = self.hass.config_entries.options
         form = await options.async_init(entry.entry_id)
+        form = await options.async_configure(form["flow_id"], {"next_step_id": "access"})
         self.assertTrue(form["data_schema"]({})["read_only"])
         await options.async_configure(form["flow_id"], {"read_only": False})
         self.assertFalse(entry.options["read_only"])
