@@ -2,6 +2,7 @@
 
 import re
 from base64 import b64decode
+from dataclasses import dataclass, field
 from urllib.parse import unquote
 
 from pysesame_os3 import Advertisement
@@ -13,13 +14,19 @@ class CredentialError(ValueError):
     """Safe form error with a fixed translation key, never a backend message."""
 
 
-def parse_secret(value: str, advertisement: Advertisement | None) -> str:
-    """Return only the local secret; exceptions contain fixed form error keys."""
+@dataclass(frozen=True)
+class Credential:
+    secret: str = field(repr=False)
+    identity: Advertisement | None = None
+
+
+def parse_credential(value: str) -> Credential:
+    """Extract the key and required registered identity, discarding share text."""
     if len(value) > 2048:
         raise CredentialError("invalid_secret")
     value = value.strip()
     if re.fullmatch("[0-9a-fA-F]{32}", value):
-        return value.lower()
+        return Credential(value.lower())
 
     if value.startswith("ssm://UI?"):
         if "#" in value or re.search(r"[\x00-\x1f]|%(?![0-9A-Fa-f]{2})", value):
@@ -42,8 +49,6 @@ def parse_secret(value: str, advertisement: Advertisement | None) -> str:
     payload = b64decode(value, validate=True)
     if payload[0] not in MODELS:
         raise CredentialError("invalid_share")
-    if advertisement is None:
-        raise CredentialError("missing_advertisement")
-    if payload[0] != advertisement.model or payload[-16:] != advertisement.uuid:
-        raise CredentialError("wrong_lock")
-    return payload[1:17].hex()
+    return Credential(
+        payload[1:17].hex(), Advertisement(payload[0], True, payload[-16:])
+    )

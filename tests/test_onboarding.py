@@ -169,7 +169,8 @@ class Onboarding(IsolatedAsyncioTestCase):
         form = await self.flow.async_configure(
             form["flow_id"], {"address": ADDRESS, "secret": URL, "read_only": True}
         )
-        self.assertEqual(form["errors"], {"secret": "missing_advertisement"})
+        self.assertEqual(form["errors"], {"base": "missing_advertisement"})
+        form = await self.flow.async_configure(form["flow_id"], {"action": "edit"})
         self.assertNotIn(URL, str(form))
         self.assertFalse(self.peers)
         submission = {"address": ADDRESS, "secret": KEY.hex()}
@@ -240,6 +241,7 @@ class Onboarding(IsolatedAsyncioTestCase):
         self.assertEqual(entry.data["secret"], KEY.hex())
         self.assertEqual(original, self.identity(entry))
         self.route.side_effect = None
+        await self.flow.async_configure(form["flow_id"], {"action": "edit"})
         result = await self.flow.async_configure(form["flow_id"], {"secret": URL})
         self.assertEqual(result["reason"], "reconfigure_successful")
         await self.hass.async_block_till_done()

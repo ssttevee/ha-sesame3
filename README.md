@@ -200,7 +200,11 @@ Read-only blocks both controls. Configuration and motor commands share one slot;
 
 ## Configuration
 
-With HA Bluetooth enabled, use the discovered Sesame BLE card or Add Integration → Sesame BLE and enter the fixed Bluetooth MAC (colon separated). Both use the uppercase address, independent of adapter, for duplicate prevention and registry identity. Rotating addresses are not supported. Discovery matches connectable CANDY HOUSE manufacturer 0x055A advertisements, model byte 5, 7 or 16; manual setup still needs a connectable route in HA. Enter the 32 hexadecimal digits of the local secret in the password field. Setup verifies an authenticated status before saving. Protect HA config entry storage and backups; masking the form does not encrypt storage. Never share keys or packet traces.
+With HA Bluetooth enabled, use the discovered Sesame BLE card or Add Integration → Sesame BLE. For a 32-digit hexadecimal local secret, enter the fixed Bluetooth MAC (colon separated) unless already selected. For an app share, **leave the address blank**. HA checks local adapters and active Bluetooth proxies for one registered, connectable Sesame with the share's model and UUID. It never picks the strongest signal. The uppercase address identifies the entry across adapters; rotating addresses are unsupported. Setup verifies an authenticated status before saving. Protect HA config entry storage and backups; masking the form does not encrypt storage. Never share keys or packet traces.
+
+If there is no match or no verified status, move the adapter or active proxy closer, close other Bluetooth clients and choose **Retry**. For multiple matches, check the physical lock and wait for stale sightings to clear or **Edit** to supply its known address. Leave both credential fields blank to reuse the key, or enter or upload a replacement. Both paths check Bluetooth and verify the key again.
+
+After a matched new share times out, **Finish later in this dialog** pauses verification. Submit within 10 minutes of the failed attempt. Keep manual setup open. Closing a discovery or reauthentication card does not cancel the flow: you can reopen it before the same deadline. Cancelling the flow, expiry or restart discards the temporary key. There is no saved pending entry, background retry or control before verification. Existing keys are never replaced without verification.
 
 **Import instead of typing (locks only):** Use an existing owner or manager share from the Sesame app, not a device label or guest QR. Choose one input:
 
