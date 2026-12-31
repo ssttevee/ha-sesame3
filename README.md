@@ -2,12 +2,12 @@
 
 Control a Sesame 5, 5 Pro or 5 US locally using Home Assistant Bluetooth or an active ESPHome Bluetooth proxy. Lock and battery updates arrive over Bluetooth without polling. No hub or cloud account is needed for daily use.
 
-## TL;DR · Install with HACS
+## TL;DR · Install with Marketplace (formerly HACS)
 
-The installable package is **`sesame_ble.zip`**, not this checkout, a branch, or a GitHub source archive. It contains `manifest.json` at its root and includes `pysesame-os3` privately. No PyPI release or pip step on Home Assistant is needed.
+Home Assistant 2026.12.2 includes [Marketplace](https://www.home-assistant.io/integrations/marketplace/). Do not install the old HACS integration separately. The release asset **`sesame_ble.zip`** bundles `pysesame-os3`; no pip step is needed. GitHub source archives do not include that dependency.
 
-1. In [HACS](https://www.hacs.xyz/docs/faq/custom_repositories/), open **⋮ → Custom repositories**. Add `https://github.com/ssttevee/ha-sesame3` as **Integration**.
-2. Download **Sesame BLE**, then restart Home Assistant. Keep existing entries when upgrading.
+1. Go to **Settings → Marketplace → Add from link**. Connect GitHub if prompted. Enter `https://github.com/ssttevee/ha-sesame3` and choose **Add**. If asked for a type, select **Integration**.
+2. Open **Sesame BLE**, install the release, then restart Home Assistant. Keep existing entries when upgrading.
 3. Open **Settings → Devices & services → Add integration → Sesame BLE** or use the Bluetooth discovery card. Enter the local secret or [import an owner or manager share](#configuration) from the Sesame app. The printed device QR is not a key.
 4. Keep the door open and the bolt clear while checking lock state and operation. Use read-only monitoring if you only want status.
 
