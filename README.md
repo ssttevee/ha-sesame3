@@ -6,7 +6,7 @@ The installable package is **`sesame_ble.zip`**, not this checkout, a branch, or
 
 After a repository and release are available, open **HACS → ⋮ → Custom repositories**, enter the verified `ha-sesame3` repository URL and choose **Integration**. Download **Sesame BLE** at the tagged version, restart Home Assistant and use **Settings → Devices & services → Add integration → Sesame BLE**. HACS hides `main` because it has no release asset. The manifest’s documentation and issue links point to the planned `ssttevee/ha-sesame3` repository and are not live yet. Until then, use only the verified local package as described below. Keep existing entries when upgrading; do not add them again.
 
-| Core | ha-sesame3 0.7.0 / pysesame-os3 0.6.0 |
+| Core | ha-sesame3 0.7.1 / pysesame-os3 0.6.0 |
 | --- | --- |
 | Before 2026.12.2 | Below the HACS minimum; unsupported |
 | 2026.12.2 (Python 3.14) | Synthetic BLE target for source and extracted package |
@@ -21,14 +21,19 @@ Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (O
 **Not a safety interlock.** A missed open or reopen can let the bolt extend while the door is open. A missed close can leave it unlocked indefinitely. Keep a physical way in. Do not rely on this feature to secure a door or prevent motor movement.
 
 1. With the mechanism clear, check the contact in Developer Tools → States. Use a reliable `binary_sensor` for this door only: `on` must mean open and `off` closed. Do not use an inverted, stale or unrelated sensor. Check for competing automations, accessories and ordinary auto-lock. Change the ordinary timer separately if appropriate; this feature never does that.
-2. On the connected lock, choose **Configure → Set up or remove a virtual Open Sensor**, then select the entity. Save read-only changes separately. Review the ordinary timer and raw post-close setting (65535 was the original raw value on one test lock, not a recommended delay). Confirm only if you want a persistent **5-second** device delay. If not already 5, HA writes it once and checks acceptance and a new login's readback before saving the mapping. On error, the write may have taken effect: verify manually before trying again.
-3. To change the source, repeat setup. To remove it, **clear the field and submit**. Read-only pauses an existing mapping; turning read-only off resumes it for future changes only. Neither action restores the previous device delay, clears a prior open report nor cancels a running timer. Verify settings independently in the manufacturer app. Remove the mapping before calibration.
+2. On the connected lock, choose **Configure → Set up or remove a virtual Open Sensor**, then select the entity. Save read-only changes separately. Review the ordinary timer and raw post-close setting (65535 was the original raw value on one test lock, not a recommended delay). Confirm only if you want a persistent **5-second** device delay. If the current login already shows 5, confirmation saves the mapping without writing to the lock.
+3. Otherwise HA writes once. After acceptance, leave **Check the delay** open. Wait for the lock to reconnect, then submit within **5 minutes of acceptance**. If the form returns, wait and submit again. Each check is read-only on the lock. HA saves only after a fresh authenticated login shows 5 and the same ordinary timer. Closing, expiry or failure leaves the mapping unchanged but **does not undo the write**. Inspect the lock and verify both settings before reopening setup. Do not repeat a write to resolve an uncertain result.
+4. To change the source, repeat setup. To remove it, **clear the field and submit**. Read-only pauses an existing mapping; turning read-only off resumes it for future changes only. Neither action restores the previous device delay, clears a prior open report nor cancels a running timer. Verify settings independently in the manufacturer app. Remove the mapping before calibration.
 
 HA forwards transitions, not lock commands. The lock owns the countdown. A snapshot is not a transition: startup, reload, reconnect, sensor selection, attribute changes and transitions into or out of restored, unknown or unavailable states do not send a report. While the link is busy, only a still-current edge less than one second old may be dispatched. A reopening supersedes an unsent close, but cannot retract a write. Offline, expired, superseded or uncertain reports are never replayed. Forwarding also stops if the lock no longer reports a 5-second setting. Sensor-side delays or incorrect readings may be indistinguishable from real changes.
 
 **After a gap or when offline:** inspect the actual door and bolt. Keep clear of possible delayed motion. If safe, close and secure the door manually and verify it physically. Check the sensor, connection, device timers and other controllers before relying on future changes. Do not toggle a helper to manufacture a close or assume reconnect repaired the state.
 
-**Evidence:** only a detached Sesame 5 US was exercised with simulated reports, not this HA sensor mapping. Status was observed without a conventional acknowledgement; it does not prove contact receipt. With a 5-second setting, stopped lock motion was observed about 6.35 seconds after close. A reopen suppressed the first return during observation; duplicate closes appeared to restart the delay. The lock was still unlocked after separate BLE and Core gaps until fresh closes. Nothing was observed inside those gaps. Other models and firmware may differ.
+**Bench evidence (0.7.0):** A Pi running HA mapped a temporary REST `binary_sensor` to one detached Sesame 5 US, not a physical door contact. Setup timed out at 55 seconds and the lock was still unavailable 53 seconds into the next observation. A later authenticated login showed ordinary 0 and post-close 5, with no mapping saved. Reopening setup saved it without a second write.
+
+With a repeated `off` 2 seconds after close, HA reported locked 6.572 seconds after the original close. Reopening after 3 seconds left it unlocked for the 9-second observation; the next close produced a locked report after 6.429 seconds. Unavailable → `off` and a reload with a closed snapshot each left it unlocked for 9 seconds of observation. After reload, a fresh open/close produced a locked report after 6.434 seconds. Cleanup restored the original timers (0/65535), verified on login.
+
+These are status timings, not proof of contact receipt or physical security. There was no visibility during disconnects. Earlier direct reports lacked conventional acknowledgements and duplicate closes appeared to restart the delay. Other models, firmware and real sensors may differ. The 0.7.1 check screen has synthetic Core coverage only.
 
 **Pi validation after approval (detached bench only):** back up, verify package hash, isolate automations, record original device settings and confirm manual recovery. Check login-only behavior with the mapping absent, then select a known contact, confirm the delay and verify both settings. With the mechanism clear, observe an open/close and a reopen before expiry. Check no synthetic close on reload, reconnect or unavailable → closed. Remove the mapping, restore and verify original device settings independently and check for delayed motion. Stop on unexpected behavior.
 
@@ -72,16 +77,16 @@ Turn by hand to locked, submit when stopped, then repeat for unlocked. Move away
 
 Confirmation sends one settings write. After acceptance, monitoring reconnects to verify both settings from a fresh authenticated session. A timeout, disconnect or mismatch can leave the outcome unknown; don't assume the previous settings survived or blindly repeat the write. Verify manually with the door open before restoring automations. No hardware validation yet.
 
-## Build the HACS release asset (Sesame BLE 0.7.0)
+## Build the HACS release asset (Sesame BLE 0.7.1)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with `90ce207db467896735fd0075d06f91dbc6b655d9` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
+Build on the workstation, **not** on HAOS. Use a Git checkout with `4a0d43b22712e0389a81d3493bbd48139ee62aca` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
 
 ```sh
 set -eu
 export WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl}
 export LAB_ZIP=dist/sesame_ble.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' cd1bcffc3e5466b94b4dbbfbb71a55dad67624d426297c1fcb558871ba465a73 "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' 78134b7ae789e4bd8ac0b4cbf17033f324b5e0219e6fe08e38b261ed6ce162cd "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
