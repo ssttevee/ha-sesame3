@@ -1,11 +1,13 @@
 """Native event automation with real Core and synthetic authenticated pushes."""
 
 import asyncio
+from pathlib import Path
 from struct import pack
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 import test_ha
+import yaml
 from homeassistant.components import bluetooth
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -16,7 +18,7 @@ from test_ble import ADDRESS, KEY, Peer
 class Operations(IsolatedAsyncioTestCase):
     asyncSetUp = test_ha.Runtime.asyncSetUp
 
-    async def setup_events(self, key, types):
+    async def setup_events(self, key, types, *, example=False):
         from custom_components.sesame_ble import ble
 
         hass = self.hass
@@ -53,6 +55,22 @@ class Operations(IsolatedAsyncioTestCase):
                 "p6_received", lambda ev: received.append(ev.data["kind"])
             )
         )
+        if example:
+            section = Path("README.md").read_text().split("**Core 2025.3.0 fallback**")[1]
+            snippet = section.split("```yaml\n", 1)[1].split("```", 1)[0]
+            observer = yaml.safe_load(
+                snippet.replace("event.front_door_home_assistant_command", entity)
+            )
+        else:
+            observer = {
+                "triggers": [
+                    {
+                        "trigger": "event.received",
+                        "target": {"entity_id": entity},
+                        "options": {"event_type": types},
+                    }
+                ]
+            }
         self.assertTrue(
             await async_setup_component(
                 hass,
@@ -61,13 +79,7 @@ class Operations(IsolatedAsyncioTestCase):
                     "automation": [
                         {
                             "alias": "Observe event",
-                            "triggers": [
-                                {
-                                    "trigger": "event.received",
-                                    "target": {"entity_id": entity},
-                                    "options": {"event_type": types},
-                                }
-                            ],
+                            **observer,
                             "actions": [
                                 {
                                     "event": "p6_received",
@@ -207,47 +219,79 @@ class Operations(IsolatedAsyncioTestCase):
         self.assertEqual([len(peer.writes) for peer in peers], [1, 1, 1, 1])
         self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
+    async def dispatch(self, host, service):
+        (lock,) = self.hass.states.async_entity_ids("lock")
+        before = len(host.writes)
+        task = asyncio.create_task(
+            self.hass.services.async_call(
+                "lock", service, {"entity_id": lock}, blocking=True
+            )
+        )
+        async with asyncio.timeout(1):
+            while len(host.writes) == before:
+                await asyncio.sleep(0)
+        return task
+
+    async def test_state_example(self):
+        hass = self.hass
+        entry, peers, entity, received = await self.setup_events(
+            "ha_command", None, example=True
+        )
+        host = peers[1]
+        host.status(2)
+        await hass.async_block_till_done()
+        attrs = {"event_type": "unlock_confirmed"}
+        old = "2025-01-01T00:00:00.000+00:00"
+        hass.states.async_remove(entity)
+        hass.states.async_set(entity, old, attrs)
+        hass.states.async_set(entity, "unavailable", attrs)
+        hass.states.async_set(entity, old, attrs)
+        hass.states.async_set(entity, "unknown")
+        hass.states.async_set(entity, old, {**attrs, "restored": True})
+        hass.states.async_set(entity, old, attrs)
+        hass.states.async_set(entity, "unknown")
+        await hass.async_block_till_done()
+        self.assertEqual(received, [])
+
+        commands = [("unlock", 83, 4), ("unlock", 83, 4), ("lock", 82, 2)]
+        for service, opcode, status in commands:
+            await asyncio.sleep(0.01)  # Event timestamps have millisecond precision.
+            task = await self.dispatch(host, service)
+            host.send(bytes([7, opcode, 0]))
+            host.status(status)
+            await task
+            await hass.async_block_till_done()
+        self.assertEqual(received, ["unlock_confirmed", "unlock_confirmed"])
+        self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
+
     async def test_home_assistant_confirmations(self):
         hass = self.hass
         entry, peers, entity, received = await self.setup_events(
             "ha_command", ["lock_confirmed", "unlock_confirmed"]
         )
         _, host, proxy, _ = peers
-        (lock,) = hass.states.async_entity_ids("lock")
         host.status(4)
         await asyncio.sleep(0)
         host.status(2)
         host.status(4)
 
-        async def dispatch(service):
-            before = len(host.writes)
-            task = asyncio.create_task(
-                hass.services.async_call(
-                    "lock", service, {"entity_id": lock}, blocking=True
-                )
-            )
-            async with asyncio.timeout(1):
-                while len(host.writes) == before:
-                    await asyncio.sleep(0)
-            return task
-
-        action = await dispatch("lock")
+        action = await self.dispatch(host, "lock")
         host.status(2)
         self.assertEqual(hass.states.get(entity).state, "unknown")
         host.send(bytes([7, 82, 0]))
         await action
         host.status(2)
-        action = await dispatch("unlock")
+        action = await self.dispatch(host, "unlock")
         host.send(bytes([7, 83, 0]))
         host.status(4)
         host.status(4)
         await action
-        action = await dispatch("lock")
+        action = await self.dispatch(host, "lock")
         host.send(bytes([7, 82, 0]))
         host.status(0x0A)
         with self.assertRaises(HomeAssistantError):
             await action
-        action = await dispatch("unlock")
+        action = await self.dispatch(host, "unlock")
         host.drop()
         with self.assertRaises(HomeAssistantError):
             await action

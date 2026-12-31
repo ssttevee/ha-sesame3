@@ -24,7 +24,7 @@ class Lab(unittest.TestCase):
         config = json.loads(Path("hacs.json").read_text())
         manifest = json.loads(Path(ROOT, "manifest.json").read_text())
         self.assertEqual(config["name"], manifest["name"])
-        self.assertEqual(config["homeassistant"], "2026.12.2")
+        self.assertEqual(config["homeassistant"], "2025.3.0")
         self.assertIs(config["zip_release"], True)
         self.assertEqual(config["filename"], "sesame_ble.zip")
         self.assertEqual(manifest["domain"], "sesame_ble")
@@ -105,6 +105,7 @@ class Lab(unittest.TestCase):
         python = [sys.executable, "-I", "-B"]
         subprocess.run([*python, "tools/runtime.py", inventory, WHEEL], check=True)
         # Change only the fixture import, never the extracted integration.
+        (tmp / "README.md").write_bytes(Path("README.md").read_bytes())
         for path in Path("tests").glob("test_*.py"):
             data = path.read_text()
             (tmp / path.name).write_text(

@@ -2,20 +2,26 @@
 
 Control a Sesame 5, 5 Pro or 5 US locally using Home Assistant Bluetooth or an active ESPHome Bluetooth proxy. Lock and battery updates arrive over Bluetooth without polling. No hub or cloud account is needed for daily use.
 
-## TL;DR · Install with Marketplace (formerly HACS)
+## Install Sesame BLE
 
-Home Assistant 2026.12.2 includes [Marketplace](https://www.home-assistant.io/integrations/marketplace/). Do not install the old HACS integration separately. The release asset **`sesame_ble.zip`** bundles `pysesame-os3`; no pip step is needed. GitHub source archives do not include that dependency.
+**Minimum: Home Assistant Core 2025.3.0.** Use a current supported patch. The published **0.7.1** tag still requires Core **2026.12.2** in `hacs.json`. Until a new release includes the lower minimum, use the [manual ZIP instructions](#build-the-hacs-release-asset-sesame-ble-071) on older Core. Only the release asset **`sesame_ble.zip`** bundles `pysesame-os3`; no pip step is needed. Do not use GitHub source archives.
 
-1. Go to **Settings → Marketplace → Add from link**. Connect GitHub if prompted. Enter `https://github.com/ssttevee/ha-sesame3` and choose **Add**. If asked for a type, select **Integration**.
+1. Add `https://github.com/ssttevee/ha-sesame3` as an **Integration** using the installer for your Core version:
+   - **2026.11 and later:** Open **Settings → [Marketplace](https://www.home-assistant.io/integrations/marketplace/) → Add from link**. Connect GitHub if prompted, paste the URL and choose **Add**. Core blocks standalone HACS.
+   - **2025.3 through 2026.10:** Set up a [standalone HACS](https://www.hacs.xyz/docs/use/download/download/) version compatible with your Core. Open **HACS → ⋮ → Custom repositories**, paste the URL, choose **Integration** and select **Add**.
 2. Open **Sesame BLE**, install the release, then restart Home Assistant. Keep existing entries when upgrading.
 3. Open **Settings → Devices & services → Add integration → Sesame BLE** or use the Bluetooth discovery card. Enter the local secret or [import an owner or manager share](#configuration) from the Sesame app. The printed device QR is not a key.
 4. Keep the door open and the bolt clear while checking lock state and operation. Use read-only monitoring if you only want status.
 
-| Core | ha-sesame3 0.7.1 / pysesame-os3 0.6.0 |
+| Core | Compatibility checks (synthetic BLE) |
 | --- | --- |
-| Before 2026.12.2 | Below the HACS minimum; unsupported |
-| 2026.12.2 (Python 3.14) | Synthetic BLE target for source and extracted package |
+| Before 2025.3.0 | Unsupported; 2025.2.5 lacks a required entity platform API |
+| 2025.3.0 | Extracted ZIP and standalone HACS 2.0.5 with candidate metadata; use the [state trigger](#automation-events) |
+| 2026.7.0 and 2026.10.4 | ZIP runtime and native event trigger verified |
+| 2026.12.2 (Python 3.14) | Modern test pin for source and extracted package, not the runtime minimum |
 | Later releases | Not yet verified |
+
+These are test points, not a guarantee for every Core/HACS pairing. Installer checks did not cover the authenticated UI or built-in Marketplace.
 
 ## Scope
 
@@ -131,7 +137,7 @@ For a separate disposable Core development instance, install the verified wheel 
 
 ## Automation events
 
-Use **Event received** (`event.received`) with one of the lock's two event entities. Select the event types you want, rather than triggering on a restored state or on availability.
+Prefer **Event received** (`event.received`) with one of the lock's two event entities. It's available by default from Core **2026.7.0**. On **2026.4–2026.6** it requires the new triggers and conditions feature in Labs. On earlier versions or without Labs, use the state example below.
 
 - **Lock position change** (`locked`, `unlocked`) reports a change between distinct, unambiguous endpoints in one authenticated session. The first known endpoint after setup, reload or reconnect sets a baseline. Both/neither flags, repeated reports and battery changes don't trigger it. A reported position is not a successful command or evidence of who moved the lock, even during a fault.
 - **Home Assistant command** (`lock_confirmed`, `unlock_confirmed`) reports a request through this integration only after acceptance and fresh matching status. It can confirm an already-reached position. It does not identify a person or prove the command caused movement. One request can produce both kinds of event; use only one for a single notification.
@@ -146,6 +152,26 @@ triggers:
     options:
       event_type: [unlock_confirmed]
 ```
+
+**Core 2025.3.0 fallback** — replace the entity ID and add your actions. Watch the event timestamp, not the `event_type` attribute: two confirmed unlocks can have the same type. The condition accepts the first event from `unknown` but rejects entity creation, availability recovery and old or restored timestamps.
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.front_door_home_assistant_command
+    not_from: unavailable
+    not_to: [unknown, unavailable]
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none and trigger.to_state is not none
+         and not trigger.from_state.attributes.get('restored', false)
+         and not trigger.to_state.attributes.get('restored', false)
+         and trigger.to_state.attributes.get('event_type') == 'unlock_confirmed'
+         and as_timestamp(trigger.to_state.state, 0) > as_timestamp(trigger.from_state.last_changed) }}
+```
+
+This guard favors skipping a notification over replaying one. It can miss events during recovery, after a backward clock adjustment or within the same timestamp millisecond. Use `mode: queued` if your actions can overlap.
 
 The last event timestamp stays visible offline. HA can record event times, types and normal entity metadata; these may reveal occupancy. No actor, tag, key, packet or scanner data is added. Observing is passive after login, including when no commands are issued. There is no backfill.
 
