@@ -4,7 +4,7 @@
 
 The installable package is **`sesame_ble.zip`**, not this checkout, a branch, or a GitHub source archive. It contains `manifest.json` at its root and includes `pysesame-os3` privately. No PyPI release or pip step on Home Assistant is needed.
 
-After a repository and release are available, open **HACS → ⋮ → Custom repositories**, enter the verified `ha-sesame3` repository URL and choose **Integration**. Download **Sesame BLE** at the tagged version, restart Home Assistant and use **Settings → Devices & services → Add integration → Sesame BLE**. Never select `main`. Until then, use only the verified local package as described below. Keep existing entries when upgrading; do not add them again.
+After a repository and release are available, open **HACS → ⋮ → Custom repositories**, enter the verified `ha-sesame3` repository URL and choose **Integration**. Download **Sesame BLE** at the tagged version, restart Home Assistant and use **Settings → Devices & services → Add integration → Sesame BLE**. HACS hides `main` because it has no release asset. The manifest’s documentation and issue links point to the planned `ssttevee/ha-sesame3` repository and are not live yet. Until then, use only the verified local package as described below. Keep existing entries when upgrading; do not add them again.
 
 | Core | ha-sesame3 0.6.0 / pysesame-os3 0.5.0 |
 | --- | --- |
@@ -58,14 +58,14 @@ Confirmation sends one settings write. After acceptance, monitoring reconnects t
 
 ## Build the HACS release asset (Sesame BLE 0.6.0)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with `ea5351e33f957e1aea6b9341025e6ce47d2cb19f` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
+Build on the workstation, **not** on HAOS. Use a Git checkout with `337705a459c836dc2bf9df0e8395310eb653558c` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
 
 ```sh
 set -eu
 export WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl}
 export LAB_ZIP=dist/sesame_ble.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' ab29918df3da2b2b92472eab922bcfcd71bb1c92b09d8242353a2bff4e1eb21c "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' a2e242ef91b3817c7dc10c0d23715caa139eff425beba50ec84c7f90acf20dda "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:

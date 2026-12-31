@@ -10,10 +10,12 @@ from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+import probatio
 from homeassistant import bootstrap, config_entries, loader
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from test_ble import ADDRESS, KEY, SERVICE, Peer
 
@@ -72,7 +74,13 @@ class Runtime(IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "form")
         result = await self.flow.async_configure(result["flow_id"], {"secret": "12"})
         self.assertIn("secret", result["errors"])
-        self.assertNotIn("12", str(result["data_schema"]))
+        # Check what the frontend receives, not selector reprs with memory addresses.
+        fields = probatio.to_field_list(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+        secret = next(field for field in fields if field["name"] == "secret")
+        self.assertNotIn("default", secret)
+        self.assertNotIn("suggested_value", secret)
         self.flow.async_abort(result["flow_id"])
         info.manufacturer_data = {0x055A: bytes(19)}
         result = await self.flow.async_init(

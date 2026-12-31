@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from PIL import Image
+
 WHEEL = Path(
     os.environ.get(
         "WHEEL", "../sesame-protocol/dist/pysesame_os3-0.5.0-py3-none-any.whl"
@@ -27,6 +29,20 @@ class Lab(unittest.TestCase):
         self.assertEqual(config["filename"], "sesame_ble.zip")
         self.assertEqual(manifest["domain"], "sesame_ble")
         self.assertEqual(manifest["version"], "0.6.0")
+        repo = "https://github.com/ssttevee/ha-sesame3"
+        for key, url in (("documentation", repo), ("issue_tracker", repo + "/issues")):
+            with self.subTest(key=key):
+                self.assertEqual(manifest.get(key), url)
+        with self.subTest(key="hide_default_branch"):
+            self.assertIs(config.get("hide_default_branch"), True)
+        for name, size in (("icon.png", 256), ("icon@2x.png", 512)):
+            with self.subTest(icon=name):
+                path = Path(ROOT, "brand", name)
+                self.assertTrue(path.is_file())
+                with Image.open(path) as icon:
+                    self.assertEqual(icon.format, "PNG")
+                    self.assertEqual(icon.size, (size, size))
+                    icon.verify()
 
     def test_reject_modified_wheel(self):
         tmp = Path(self.enterContext(TemporaryDirectory(dir=".")))
@@ -62,7 +78,9 @@ class Lab(unittest.TestCase):
         with ZipFile(output) as bundle, ZipFile(WHEEL) as wheel:
             files = {ROOT + "LICENSE": Path("LICENSE").read_bytes()}
             for path in Path(ROOT).rglob("*"):
-                if path.suffix in {".py", ".json"}:
+                if path.suffix in {".json", ".png"}:
+                    files[path.as_posix()] = path.read_bytes()
+                elif path.suffix == ".py":
                     files[path.as_posix()] = path.read_bytes().replace(
                         b"from pysesame_os3 import ",
                         b"from ._vendor.pysesame_os3 import ",
