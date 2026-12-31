@@ -210,15 +210,32 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     _advertisement: Advertisement | None = None
     _review_data: bytes | None = None
     _pending: Attempt | None = None
+    _retry_error = ""
+    _expired_step: str | None = None
     _timer: asyncio.TimerHandle | None = None
     _removed = False
 
     @callback
     def _clear(self) -> None:
         self._pending = None
+        self._expired_step = None
         if self._timer:
             self._timer.cancel()
             self._timer = None
+
+    @callback
+    def _expire(self) -> None:
+        if self._pending:
+            step = self._pending.step
+            self._clear()
+            self._expired_step = step
+
+    def _expired_form(self) -> ConfigFlowResult:
+        step = self._expired_step
+        self._clear()
+        if not step or (step == "user" and not self._advertisement):
+            return self.async_abort(reason="expired")
+        return self._form(step, {"base": "expired"}, False)
 
     @callback
     def async_remove(self) -> None:
@@ -310,11 +327,25 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             if entry.unique_id != self._address:
                 return self.async_abort(reason="unique_id_mismatch")
             self.context["title_placeholders"] = {"address": self._address}
+        pending = self._pending
+        if user_input is None and pending:
+            return self._form(
+                step, {}, pending.read_only, pending.address, pending.touch
+            )
+        if self._expired_step and not user_input:
+            return self._expired_form()
         errors = {}
         if user_input is not None:
             address = self._address or user_input.get("address", "").strip().upper()
             value = user_input.get("secret", "")
             upload = user_input.get("qr_image")
+            if value or upload:
+                self._clear()
+            elif self._expired_step:
+                self._clear()
+                errors["base"] = "expired"
+            elif not pending:
+                errors["base"] = "choose_one"
             if upload:
                 # Consume even on invalid addresses, conflicting input or duplicates.
                 decoded = await asyncio.shield(
@@ -326,8 +357,6 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                     errors["qr_image"] = "invalid_image"
                 else:
                     value = decoded
-            elif not value:
-                errors["base"] = "choose_one"
             if address and not ADDRESS.fullmatch(address):
                 errors["address"] = "invalid_address"
             if not errors:
@@ -336,9 +365,11 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                     if entry
                     else not self._advertisement and user_input.get("touch") is True
                 )
-                field = "qr_image" if upload else "secret"
+                held = self._pending
+                field = held.field if held else ("qr_image" if upload else "secret")
+                self._clear()
                 try:
-                    credential = parse_credential(value)
+                    credential = held.credential if held else parse_credential(value)
                 except CredentialError as err:
                     errors[field] = str(err)
                 else:
@@ -355,7 +386,8 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                                 touch,
                                 user_input.get(READ_ONLY, False),
                                 field,
-                            )
+                            ),
+                            retry=pending is not None,
                         )
         return self._form(step, errors, (user_input or {}).get(READ_ONLY, False))
 
@@ -383,12 +415,25 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             step_id=step,
             data_schema=schema,
             errors=errors,
-            description_placeholders={"address": self._address or "AA:BB:CC:DD:EE:FF"},
+            description_placeholders={
+                "address": self._address or "AA:BB:CC:DD:EE:FF",
+                "held": (
+                    "A key is held in memory. Leave both key fields blank to reuse it, "
+                    "or enter or upload a replacement. "
+                    if self._pending
+                    else ""
+                ),
+            },
         )
 
     def _retry(self, attempt: Attempt, error: str) -> ConfigFlowResult:
         self._pending = attempt
-        self._timer = self.hass.loop.call_later(RETRY_SECONDS, self._clear)
+        self._retry_error = error
+        self._timer = self.hass.loop.call_later(RETRY_SECONDS, self._expire)
+        return self._retry_form(attempt)
+
+    def _retry_form(self, attempt: Attempt) -> ConfigFlowResult:
+        error = self._retry_error
         choices = {"retry": "Retry", "edit": "Edit"}
         if (
             error == "cannot_connect"
@@ -408,22 +453,26 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict | None = None
     ) -> ConfigFlowResult:
         attempt = self._pending
-        if not attempt or user_input is None:
-            return self.async_abort(reason="expired")
+        if not attempt:
+            return self._expired_form()
+        if user_input is None:
+            return self._retry_form(attempt)
         if user_input["action"] == "later":
-            return self.async_show_form(step_id="paused", data_schema=vol.Schema({}))
-        self._clear()
+            return await self.async_step_paused()
         if user_input["action"] == "edit":
             return self._form(
                 attempt.step, {}, attempt.read_only, attempt.address, attempt.touch
             )
+        self._clear()
         return await self._attempt(attempt, retry=True)
 
     async def async_step_paused(
         self, user_input: dict | None = None
     ) -> ConfigFlowResult:
+        if not self._pending:
+            return self._expired_form()
         if user_input is None:
-            return self.async_abort(reason="expired")
+            return self.async_show_form(step_id="paused", data_schema=vol.Schema({}))
         return await self.async_step_retry({"action": "retry"})
 
     async def _attempt(

@@ -149,6 +149,88 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.assertEqual((await self.submit(action="retry"))["reason"], "expired")
         self.assertFalse(self.peers)
 
+    async def check_reopen(self, step):
+        self.route.side_effect = TimeoutError
+        retry = await self.submit(secret=URL)
+        flow = self.flow._progress[self.fid]
+        timer = flow._timer
+        calls = self.route.call_count
+        reopened = await self.flow.async_configure(self.fid)
+        self.assertEqual(reopened.get("step_id"), "retry")
+        self.assertEqual(reopened["errors"], retry["errors"])
+        if step == "user":
+            await self.submit(action="later")
+            reopened = await self.flow.async_configure(self.fid)
+            self.assertEqual(reopened.get("step_id"), "paused")
+        self.assertIs(flow._timer, timer)
+        self.assertEqual(self.route.call_count, calls)
+        flow._expire()
+        expired = await self.flow.async_configure(self.fid)
+        self.assertEqual(expired["step_id"], step)
+        self.assertEqual(expired["errors"], {"base": "expired"})
+        self.assertIsNone(flow._pending)
+        self.assertEqual((await self.submit())["errors"], {"base": "choose_one"})
+        self.flow.async_abort(self.fid)
+
+    async def test_discovery_reopen(self):
+        self.flow.async_abort(self.fid)
+        form = await self.flow.async_init(
+            DOMAIN, context={"source": "bluetooth"}, data=ADV
+        )
+        self.fid = form["flow_id"]
+        await self.check_reopen("user")
+
+    async def test_reauth_reopen(self):
+        result = await self.submit(secret=URL, read_only=True)
+        await self.saved(result)
+        entry = result["result"]
+        form = await self.flow.async_init(
+            DOMAIN,
+            context={"source": "reauth", "entry_id": entry.entry_id},
+            data=entry.data,
+        )
+        self.fid = form["flow_id"]
+        await self.check_reopen("reauth_confirm")
+
+    async def edit_upload(self, **settings):
+        token = self.upload(test_qr.png(test_qr.URL))
+        self.route.side_effect = TimeoutError
+        await self.submit(qr_image=token, **settings)
+        flow = self.flow._progress[self.fid]
+        timer = flow._timer
+        form = await self.submit(action="edit")
+        self.assertIs(flow._timer, timer)
+        self.assertIn("leave", str(form["description_placeholders"]).lower())
+        for private in (token, KEY.hex(), test_qr.URL, test_qr.SK):
+            self.assertNotIn(private, str(form))
+        self.route.side_effect = None
+        return flow
+
+    async def test_edit_address(self):
+        other = NS(**{**vars(ADV), "address": "11:22:33:44:55:66"})
+        self.scan.return_value = [ADV, other]
+        flow = await self.edit_upload(read_only=True)
+        await self.saved(await self.submit(address=ADDRESS))
+        self.assertIsNone(flow._pending)
+
+    async def test_edit_read_only(self):
+        await self.edit_upload()
+        await self.saved(await self.submit(read_only=True))
+
+    async def test_edit_replace(self):
+        flow = await self.edit_upload()
+        result = await self.submit(secret=KEY.hex())
+        self.assertEqual(result["errors"], {"address": "invalid_address"})
+        self.assertIsNone(flow._pending)
+        self.flow.async_abort(self.fid)
+
+    async def test_edit_expire(self):
+        flow = await self.edit_upload()
+        flow._expire()
+        self.assertEqual((await self.submit())["errors"], {"base": "expired"})
+        self.assertFalse(self.peers)
+        self.flow.async_abort(self.fid)
+
     async def test_labels(self):
         path = Path("custom_components/sesame_ble/translations/en.json")
         steps = json.loads(path.read_text())["config"]["step"]

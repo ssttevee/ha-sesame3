@@ -105,8 +105,9 @@ class Upload(IsolatedAsyncioTestCase):
         self.ad.return_value = None
         for inputs, error in [
             ({"touch": True, "qr_image": self.upload(png(URL))}, "invalid_share"),
-            ({"qr_image": self.upload(png(URL))}, "missing_advertisement"),
             ({}, "choose_one"),
+            ({"qr_image": self.upload(png(URL))}, "missing_advertisement"),
+            ({}, "missing_advertisement"),  # Edit reuses the consumed upload's key.
             ({"secret": KEY.hex(), "qr_image": self.upload(png(URL))}, "choose_one"),
             ({"qr_image": uuid4().hex}, "invalid_image"),
             ({"address": "bad", "qr_image": self.upload(png(URL))}, "invalid_address"),
