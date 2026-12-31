@@ -74,14 +74,14 @@ Confirmation sends one settings write. After acceptance, monitoring reconnects t
 
 ## Build the HACS release asset (Sesame BLE 0.7.0)
 
-Build on the workstation, **not** on HAOS. Use a Git checkout with `0c88611fe5bbdd3ec7257a4d974ac1cfe2fb7d8c` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
+Build on the workstation, **not** on HAOS. Use a Git checkout with `90ce207db467896735fd0075d06f91dbc6b655d9` in its history, Python 3.14 and the exact local wheel below. The builder reads integration files and LICENSE from that commit, not the working tree. It verifies the wheel SHA256 before opening it, copies its package and license under `_vendor/pysesame_os3`, and rewrites only the integration's protocol imports in the ZIP. Core and its Bluetooth integration supply the other dependencies. For a future authorized release, the tag must match the manifest version and its release asset must be named exactly as in `hacs.json`. The build does not publish anything.
 
 ```sh
 set -eu
 export WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl}
 export LAB_ZIP=dist/sesame_ble.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' ae5c008428c818390cd7bb90d84985cbafff9cdda00be54f432c14bfb085e1f2 "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' cd1bcffc3e5466b94b4dbbfbb71a55dad67624d426297c1fcb558871ba465a73 "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
