@@ -63,8 +63,8 @@ def setup(hass: HomeAssistant, entry: SesameEntry) -> None:
                 and edge.last_changed >= max(since, runtime.session_start)
                 and 0 <= age < MAX_AGE
                 and live(current)
+                # Forced repeats change last_changed; only the original edge ages.
                 and current.state == edge.state
-                and current.last_changed == edge.last_changed
                 and runtime.protocol.ops_delay == OpsDelay(5)
                 and link.calibration is None
             )

@@ -84,6 +84,28 @@ class Contact(IsolatedAsyncioTestCase):
         await self.change("off")
         self.assertEqual(self.commands, [b"Z", b"["])
 
+    async def test_forced_repeat_preserves_pending_edge(self):
+        await self.begin()
+        await self.bind()
+        await self.change("off")
+        for busy in (False, True):
+            for state, report in (("on", 90), ("off", 91)):
+                with self.subTest(busy=busy, state=state):
+                    self.commands.clear()
+                    if busy:
+                        task = asyncio.create_task(self.entry.runtime_data.sync_clock())
+                        await asyncio.sleep(0)
+                    self.set_state(DOOR, state)
+                    if busy:
+                        await asyncio.sleep(0.02)
+                    self.set_state(DOOR, state, force_update=True)
+                    if busy:
+                        self.peers[-1].send(bytes([7, 8, 0]))
+                        await task
+                    await self.hass.async_block_till_done()
+                    expected = [8, report] if busy else [report]
+                    self.assertEqual([body[0] for body in self.commands], expected)
+
     async def test_setting(self):
         await self.begin(65535)
         await self.form()
