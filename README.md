@@ -4,7 +4,7 @@ Lock or unlock your Sesame, see manual turns and battery warnings, and automate 
 
 ## Install from Marketplace
 
-Marketplace replaces standalone HACS in Home Assistant **2026.11 and newer**. For **Sesame BLE 0.7.1**, use **Core 2026.12.2 or newer**. As an administrator, open **Settings → Marketplace → Add from link**. Paste this repository into **GitHub link**:
+Sesame BLE 0.8.0 requires **Home Assistant Core 2025.3.0 or newer**. Use [standalone HACS](#older-installers) before Core 2026.11. On newer versions, sign in as an administrator and open **Settings → Marketplace → Add from link**. Paste this repository into **GitHub link**:
 
 ```text
 https://github.com/ssttevee/ha-sesame3
@@ -13,8 +13,6 @@ https://github.com/ssttevee/ha-sesame3
 1. Select **Add**. If prompted, connect GitHub by approving the code on GitHub. Choose **Integration** if asked for a type. [Marketplace][8] needs GitHub for custom repositories and their updates, not for ordinary catalog installs or lock control. Never enter a Sesame key on GitHub.
 2. Open **Sesame BLE → Install**, check the version and confirm **Install**. Restart Home Assistant before setup. If upgrading, keep your existing entry.
 3. Go to **Settings → Devices & services**. Open the discovered lock or select **Add integration → Sesame BLE**. Installing the files alone doesn't connect a lock.
-
-**Which screens will I see?** Marketplace installs the published [0.7.1 release][19] with its [release minimum][12], not the **unreleased branch**. The branch targets **Core 2025.3.0** and has different menus despite the same manifest version. If your Core is too old, upgrade or wait for a compatible release. See [older installers](#older-installers) below.
 
 ## Connect a lock
 
@@ -28,10 +26,11 @@ https://github.com/ssttevee/ha-sesame3
 
 **Local key:** If you already have the lock's local secret, enter its 32 hexadecimal digits, not a PIN or API key. Use the fixed Bluetooth address (six colon-separated pairs), not a rotating address.
 
-### Match the setup screen
+### Connect in Home Assistant
 
-- **0.7.1:** In **Connect an existing Sesame device**, discovery supplies the address. For manual setup enter it even for a share. Use **Local secret or share text** or the upload field, then submit.
-- **Unreleased branch:** Discovery goes straight to credentials. For manual setup choose **Import share (text or QR)** and leave the address blank to match one nearby registered lock, or **Enter local key** and supply the address. If several match, check the lock and enter its known address. **Retry** or **Edit** can reuse a held key for 10 minutes; leave the credential fields empty to reuse it. Keep manual setup open. **Finish later in this dialog**, when offered, pauses verification. Nothing retries in the background.
+Discovery goes straight to credentials. For manual setup choose **Import share (text or QR)** and leave the address blank to match one nearby registered lock, or **Enter local key** and supply the address. If several match, check the lock and enter its known address.
+
+**Retry** or **Edit** can reuse a held key for 10 minutes; leave the credential fields empty to reuse it. Keep manual setup open. **Finish later in this dialog**, when offered, pauses verification. Nothing retries in the background.
 
 Home Assistant saves the entry only after receiving authenticated status. Turn the thumbturn by hand and check that the lock entity follows it before trying controls.
 
@@ -44,13 +43,13 @@ Open the lock's device page. Use **Lock** or **Unlock**. The lock state reports 
 - **Low battery:** Replace the batteries when flagged, even if the percentage looks fine. **Motor fault:** Check the mechanism and position before operating again. This isn't a jam detector.
 - **Auto-lock delay (seconds)** changes the lock's own timer. **Off** disables that timer. Check the value after reconnect if a change isn't confirmed.
 - **Sync clock** sends Home Assistant's time once. Check the host clock first.
-- **Read-only monitoring** blocks new motor, timer, clock and calibration commands and pauses door reports. Login and status updates continue. It doesn't stop device timers or undo commands. Change it under **Configure** (branch: **Configure → Access**) and save separately. Turning it off resumes forwarding future changes.
+- **Read-only monitoring** blocks new motor, timer, clock and calibration commands and pauses door reports. Login and status updates continue. It doesn't stop device timers or undo commands. Change it under **Configure → Access** and save separately. Turning it off resumes forwarding future changes.
 
 ## Calibrate positions by hand
 
-Remove any door sensor mapping first. Turn off read-only, disable auto-lock, pause automations and keep other controllers idle. Keep the door open and bolt clear. Calibration writes settings, not motor commands. Hardware verification is pending.
+Remove any door sensor mapping first. Turn off read-only, disable auto-lock, pause automations and keep other controllers idle. Keep the door open and bolt clear. Calibration writes settings, not motor commands. The redesigned wizard has been tested with a simulated lock.
 
-In **Configure**, select **Calibrate or replace lock positions** and submit. On the branch, use **Calibrate positions**. **Device information** on the branch shows connection, access, sensor and stored positions.
+Select **Configure → Calibrate positions**. To check the saved positions, connection, access or sensor, open **Configure → Device information**.
 
 1. Turn fully to **locked** by hand. If already there, move away and back. Stop and submit within 20 seconds.
 2. Turn fully to **unlocked**, stop and submit within 20 seconds. Leave it unlocked.
@@ -63,10 +62,8 @@ Leave the dialog open for reconnect and verification. Closing after approval can
 **Optional, off by default. Not a safety interlock.** A missed open or reopen can extend the bolt with the door open. A missed close can leave it unlocked indefinitely. Only a simulated contact on a detached 5 US has been tested.
 
 1. In **Developer Tools → States**, check this door's `binary_sensor` through a full cycle: `on` must mean open and `off` closed. Avoid stale or delayed sensors. Check competing controllers and ordinary auto-lock separately. Keep the door open and bolt clear.
-2. With read-only off, open **Configure → Set up or remove a virtual Open Sensor** and submit (branch: **Door sensor**). Select the contact. Check both timers before approving a **persistent 5-second post-close delay**. Ordinary auto-lock is unchanged and can compete.
-3. If already at 5 seconds, approval saves the mapping without a device write. Otherwise Home Assistant writes once on confirmation. Follow your version:
-   - **0.7.1:** Confirm, wait for reconnect, then submit **Check the delay and save** within five minutes of acceptance. If the screen returns, wait and submit that check again. It won't repeat the write.
-   - **Unreleased branch:** Turn by hand, stop and confirm within 20 seconds of a fault-free reading. Leave the dialog open for automatic verification (up to five minutes).
+2. With read-only off, open **Configure → Door sensor**. Select the contact. Check both timers before approving a **persistent 5-second post-close delay**. Ordinary auto-lock is unchanged and can compete.
+3. Turn by hand, stop and confirm within 20 seconds of a fault-free reading. If already at 5 seconds, approval saves the mapping without a device write. Otherwise Home Assistant writes once on confirmation. Leave the dialog open for automatic verification (up to five minutes).
 
 Saving requires verified timers. Closing or failure can leave the delay changed without saving the mapping. Check both settings independently before trying setup again. To stop forwarding, **clear the sensor field and submit**. Neither removal nor read-only restores the delay, clears a previous open report or cancels a countdown.
 
@@ -128,7 +125,7 @@ For protocol design, compatibility checks and builds, see [DEVELOPMENT.md](DEVEL
 
 ## Older installers
 
-**Standalone HACS (before Core 2026.11):** Only use a release compatible with your Core. In **HACS → ⋮ → Custom repositories**, paste the repository URL above, select **Integration → Add**, then **Sesame BLE → Download**. Restart and add the integration as above. The 0.7.1 minimum rules it out on these versions.
+**Standalone HACS (before Core 2026.11):** In **HACS → ⋮ → Custom repositories**, paste the repository URL above, select **Integration → Add**, then **Sesame BLE → Download**. Choose 0.8.0 or a later compatible release. Restart and add the integration as above.
 
 **Manual ZIP fallback:** Back up first. Download **`sesame_ble.zip`** from a [compatible release][21], not GitHub's source archives. Verify its SHA-256 against the release asset. Extract into an empty `sesame_ble` directory with `manifest.json` and `_vendor` directly inside. Move any old folder outside `custom_components`, then place the new one at `/config/custom_components/sesame_ble`. Restart and add the integration. No pip step. To roll back, restore the old folder and restart or restore your backup.
 
@@ -140,6 +137,4 @@ For protocol design, compatibility checks and builds, see [DEVELOPMENT.md](DEVEL
 [7]: https://www.home-assistant.io/integrations/sesame/
 [8]: https://www.home-assistant.io/integrations/marketplace/
 [9]: https://www.home-assistant.io/integrations/matter/
-[12]: https://raw.githubusercontent.com/ssttevee/ha-sesame3/0.7.1/hacs.json
-[19]: https://github.com/ssttevee/ha-sesame3/releases/tag/0.7.1
 [21]: https://github.com/ssttevee/ha-sesame3/releases

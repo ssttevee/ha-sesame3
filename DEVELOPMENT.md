@@ -53,23 +53,20 @@ The first command tests working files. The second bundles committed `HEAD` in me
 
 The suite uses real Core registries, config flows, services and temporary configs with synthetic Bluetooth advertisements, routes and GATT peers. It doesn't operate hardware or test authenticated installer screens. `tools/runtime.py` checks module origin, Core version and unique matching test inventories, rejects skips and expected failures, and restricts network and subprocess operations. `tests/test_operations.py` reads the first YAML block after **Core 2025.3.0 fallback** in the README. Preserve that marker and exercise the example when editing it.
 
-## Reproduce the pinned 0.7.1 asset
+## Reproduce the pinned 0.8.0 asset
 
-`tools/build_lab.py` reads component files and LICENSE from `4a0d43b22712e0389a81d3493bbd48139ee62aca`, **not HEAD**. It checks the wheel digest, bundles the package and license under `_vendor/pysesame_os3`, rewrites protocol imports in the archive and writes a flat, deterministic ZIP. This builds locally without publishing.
+`tools/build_lab.py` reads component files and LICENSE from `aa15f74af45dd3d922fc420bb67650c2f908b95f`, **not HEAD**. It checks the wheel digest, bundles the package and license under `_vendor/pysesame_os3`, rewrites protocol imports in the archive and writes a flat, deterministic ZIP. This builds locally without publishing.
 
 ```sh
 export LAB_ZIP="$PWD/dist/sesame_ble.zip"
 .venv-lab/bin/python tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' 78134b7ae789e4bd8ac0b4cbf17033f324b5e0219e6fe08e38b261ed6ce162cd "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' 26744b99fcc1e55df2b2d8e89869c9f710dea844a8b8a91a641380d969b5dfa7 "$LAB_ZIP" | sha256sum -c -
 ```
 
-`tools/test_lab.py` compares the pinned archive against the checkout, so running the full release test on a divergent branch fails by design. Use a separate clean tree with matching component files, tests and builder pins. The following creates one under `dist` using the same absolute wheel and ZIP paths:
+`tools/test_lab.py` compares the pinned archive against the checkout. Run the release test from a clean checkout of the `0.8.0` tag with the wheel and ZIP paths exported above:
 
 ```sh
-export LAB_PYTHON="$PWD/.venv-lab/bin/python"
-git worktree add --detach dist/check-071 978e90c43aa9ab2a7fd0349d9da64d7eb3627a41
-(cd dist/check-071 && "$LAB_PYTHON" -B tools/test_lab.py -v)
-git worktree remove dist/check-071
+.venv-lab/bin/python -B tools/test_lab.py -v
 ```
 
 The release test compares two builds with the supplied ZIP, checks every member and rejects a modified wheel. For the optional restart/upgrade test, place the approved `dist/sesame-ble-haos-0.5.0-fd6a869.zip` in the matching checkout and run `tools/test_upgrade.py` with the lab interpreter there. It verifies the previous digest, replaces only the component and checks stored identities, options and login-only writes across Core processes.
