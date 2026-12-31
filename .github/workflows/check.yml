@@ -1,0 +1,46 @@
+name: Integration checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ssttevee/pysesame-os3
+          ref: 07dc9a4767901cace291631ae21837c1ef77868b
+          path: protocol
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build pinned protocol wheel
+        run: |
+          python -m pip install setuptools==84.2.1 build==1.6.1
+          SOURCE_DATE_EPOCH=1700000000 python -m build --wheel --no-isolation protocol
+          echo "WHEEL=$PWD/protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl" >> "$GITHUB_ENV"
+      - name: Check source and standalone archive
+        run: |
+          python -m venv .venv-lab
+          .venv-lab/bin/python -m pip install -r requirements-test.txt
+          export LAB_ZIP=dist/sesame_ble.zip
+          python tools/build_lab.py "$WHEEL" "$LAB_ZIP"
+          .venv-lab/bin/python tools/test_lab.py -v
+          .venv-lab/bin/python tools/check_compat.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sesame-ble
+          path: dist/sesame_ble.zip
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@22.5.0
+        with:
+          category: integration
+          comment: 'false'
+          ignore: brands

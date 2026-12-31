@@ -1,10 +1,15 @@
 # ha-sesame3 · Sesame BLE for Home Assistant
 
-## Install with HACS (local release candidate, not published)
+Control a Sesame 5, 5 Pro or 5 US locally using Home Assistant Bluetooth or an active ESPHome Bluetooth proxy. Lock and battery updates arrive over Bluetooth without polling. No hub or cloud account is needed for daily use.
+
+## TL;DR · Install with HACS
 
 The installable package is **`sesame_ble.zip`**, not this checkout, a branch, or a GitHub source archive. It contains `manifest.json` at its root and includes `pysesame-os3` privately. No PyPI release or pip step on Home Assistant is needed.
 
-After a repository and release are available, open **HACS → ⋮ → Custom repositories**, enter the verified `ha-sesame3` repository URL and choose **Integration**. Download **Sesame BLE** at the tagged version, restart Home Assistant and use **Settings → Devices & services → Add integration → Sesame BLE**. HACS hides `main` because it has no release asset. The manifest’s documentation and issue links point to the planned `ssttevee/ha-sesame3` repository and are not live yet. Until then, use only the verified local package as described below. Keep existing entries when upgrading; do not add them again.
+1. In [HACS](https://www.hacs.xyz/docs/faq/custom_repositories/), open **⋮ → Custom repositories**. Add `https://github.com/ssttevee/ha-sesame3` as **Integration**.
+2. Download **Sesame BLE**, then restart Home Assistant. Keep existing entries when upgrading.
+3. Open **Settings → Devices & services → Add integration → Sesame BLE** or use the Bluetooth discovery card. Enter the local secret or [import an owner or manager share](#configuration) from the Sesame app. The printed device QR is not a key.
+4. Keep the door open and the bolt clear while checking lock state and operation. Use read-only monitoring if you only want status.
 
 | Core | ha-sesame3 0.7.1 / pysesame-os3 0.6.0 |
 | --- | --- |
@@ -14,7 +19,7 @@ After a repository and release are available, open **HACS → ⋮ → Custom rep
 
 ## Scope
 
-Local MIT custom integration for Core **2026.12.2**, Sesame 5, 5 Pro and 5 US (OS3). Requires an already provisioned lock with an existing 16-byte local secret. No cloud, guest keys, provisioning, custom firmware, separate scanner or state polling. Tested with simulated BLE only, not a physical lock.
+Requires a provisioned OS3 lock and an existing local credential. The **Sesame 5 US** was tested on hardware. Sesame 5 and 5 Pro have simulated coverage only. First-time registration and guest keys are not supported. The [Python protocol library](https://github.com/ssttevee/pysesame-os3) is bundled in the release.
 
 ## Virtual Open Sensor (optional, off by default)
 
@@ -33,9 +38,7 @@ HA forwards transitions, not lock commands. The lock owns the countdown. A snaps
 
 With a repeated `off` 2 seconds after close, HA reported locked 6.572 seconds after the original close. Reopening after 3 seconds left it unlocked for the 9-second observation; the next close produced a locked report after 6.429 seconds. Unavailable → `off` and a reload with a closed snapshot each left it unlocked for 9 seconds of observation. After reload, a fresh open/close produced a locked report after 6.434 seconds. Cleanup restored the original timers (0/65535), verified on login.
 
-These are status timings, not proof of contact receipt or physical security. There was no visibility during disconnects. Earlier direct reports lacked conventional acknowledgements and duplicate closes appeared to restart the delay. Other models, firmware and real sensors may differ. The 0.7.1 check screen has synthetic Core coverage only.
-
-**Pi validation after approval (detached bench only):** back up, verify package hash, isolate automations, record original device settings and confirm manual recovery. Check login-only behavior with the mapping absent, then select a known contact, confirm the delay and verify both settings. With the mechanism clear, observe an open/close and a reopen before expiry. Check no synthetic close on reload, reconnect or unavailable → closed. Remove the mapping, restore and verify original device settings independently and check for delayed motion. Stop on unexpected behavior.
+**0.7.1:** On the same hardware, the HA API accepted a read-only check at 62 seconds after reconnecting at about 28 seconds. Fresh closes produced locked reports after 6.37–6.44 seconds. Reopening cancelled the observed countdown. After a separate 71.5-second reload gap the lock reported unlocked. These are status timings, not proof of contact receipt or physical security. There was no visibility during disconnects. A physical door sensor and frontend rendering were not tested.
 
 ## Experimental Touch monitoring · hardware UNTESTED
 
