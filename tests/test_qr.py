@@ -115,6 +115,10 @@ class Upload(IsolatedAsyncioTestCase):
                 form["flow_id"], {"address": ADDRESS, **inputs}
             )
             self.assertIn(error, form["errors"].values())
+            if error == "missing_advertisement":
+                form = await self.flow.async_configure(
+                    form["flow_id"], {"action": "edit"}
+                )
         self.assertFalse(self.peers)
         self.flow.async_abort(form["flow_id"])
 

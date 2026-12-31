@@ -103,18 +103,30 @@
       },
       "user": {
         "title": "Connect an existing Sesame device",
-        "description": "Bluetooth address: {address}. Enter the existing 32-digit hexadecimal local secret, or paste the owner or manager QR text (ssm://UI share URL or its decoded sk field). Verification requires Bluetooth. Read-only blocks lock, unlock, auto-lock, clock and calibration commands.",
-        "data": {"address": "Bluetooth address", "secret": "Local secret or share text", "qr_image": "Or upload one cropped owner or manager share QR (PNG, up to 2 MiB; not the device label)", "touch": "Confirm Touch monitoring at this address (hardware UNTESTED, always read-only, hex secret only; never enter a PIN)", "read_only": "Read-only monitoring"}
+        "description": "Paste an owner or manager ssm://UI link or decoded sk, or upload a share. Leave the address blank for automatic Bluetooth matching. For a 32-digit hex secret, use the fixed address ({address}). Read-only blocks commands.",
+        "data_description": {"qr_image": "Owner or manager share only. One cropped PNG, up to 2 MiB. Not the device label."},
+        "data": {"address": "Bluetooth address", "secret": "Local secret or share text", "qr_image": "Upload QR code", "touch": "Confirm Touch monitoring at this address (hardware UNTESTED, always read-only, hex secret only; never enter a PIN)", "read_only": "Read-only monitoring"}
       },
       "reauth_confirm": {
+        "data_description": {"qr_image": "Owner or manager share only. One cropped PNG, up to 2 MiB. Not the device label."},
         "title": "Verify the local key",
         "description": "Login verification failed repeatedly for {address}. Check the lock and enter its current hexadecimal secret or owner or manager QR text. The entry will be updated only after verification.",
-        "data": {"secret": "Local secret or share text", "qr_image": "Or upload one cropped owner or manager share QR (PNG, up to 2 MiB; not the device label)"}
+        "data": {"secret": "Local secret or share text", "qr_image": "Upload QR code"}
       },
       "reconfigure": {
+        "data_description": {"qr_image": "Owner or manager share only. One cropped PNG, up to 2 MiB. Not the device label."},
         "title": "Replace the local key",
         "description": "Enter the hexadecimal secret or owner or manager QR text for {address}. Verification briefly disconnects monitoring. The address and entities will not change.",
-        "data": {"secret": "Local secret or share text", "qr_image": "Or upload one cropped owner or manager share QR (PNG, up to 2 MiB; not the device label)"}
+        "data": {"secret": "Local secret or share text", "qr_image": "Upload QR code"}
+      },
+      "retry": {
+        "title": "Check the Bluetooth connection",
+        "description": "Move the adapter or active proxy closer and close other Bluetooth clients. Retry uses your key for up to 10 minutes without another upload. Edit or cancel discards the key.",
+        "data": {"action": "Next step"}
+      },
+      "paused": {
+        "title": "Verification paused",
+        "description": "Nothing has been saved. Keep this dialog open and submit within 10 minutes of the failed attempt to retry. Closing cancels setup."
       }
     },
     "error": {
@@ -126,7 +138,8 @@
       "invalid_secret": "Enter 32 hexadecimal digits, an ssm://UI share URL or the complete Base64 sk value.",
       "invalid_share": "Use a Sesame 5 family owner or manager key, not a guest link.",
       "wrong_lock": "The model or device ID does not match this lock. Check the selected address and share.",
-      "missing_advertisement": "No matching Bluetooth advertisement to check the share. Move closer or use the hexadecimal secret.",
+      "missing_advertisement": "No matching registered lock in range. Check Bluetooth coverage and retry.",
+      "ambiguous": "Several addresses match. Wait for old sightings to clear and retry, or edit to enter the known lock address.",
       "touch_required": "No matching Touch advertisement. Check the address and Bluetooth range.",
       "unsupported_model": "Select a Sesame 5, 5 Pro or 5 US, or explicitly confirm Touch monitoring during manual setup.",
       "protocol": "Unexpected Bluetooth response. Check the model and close other clients.",
@@ -138,6 +151,7 @@
       "registration_changed": "Discovery changed or disappeared. Nothing was sent. Check the physical device and its registration state before continuing.",
       "registration_unavailable": "Home Assistant sent nothing. A lost registration reply could leave you without an owner key. If interrupted, check with the owner or support before retrying. Owners without a current key can follow the manufacturer's physical reset instructions. Do not rely on old keys or backups after reset. For new or reset locks, use manufacturer setup, import the current key and make an encrypted backup. After verified login, open Configure to calibrate the lock positions.",
       "unique_id_mismatch": "This entry does not match the lock address.",
+      "expired": "The key was discarded. Start setup again.",
       "already_configured": "This lock is already configured.",
       "already_in_progress": "Setup for this lock is already in progress.",
       "not_supported": "Not a supported connectable Sesame lock."
