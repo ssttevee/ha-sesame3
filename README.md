@@ -81,7 +81,7 @@ set -eu
 export WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl}
 export LAB_ZIP=dist/sesame_ble.zip
 python3 tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' ZIP_DIGEST_PENDING "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' ae5c008428c818390cd7bb90d84985cbafff9cdda00be54f432c14bfb085e1f2 "$LAB_ZIP" | sha256sum -c -
 ```
 
 To test the ZIP, use a **fresh**, separate environment without the protocol wheel. The offline commands require a populated uv cache for `requirements-test.txt` and an installed Python 3.14. Run in the same shell:
@@ -108,7 +108,7 @@ Use Linux, CPython 3.14 (tested 3.14.9) and `uv`. Build pysesame-os3 in a clean 
 ```sh
 set -eu
 WHEEL=${WHEEL:-../sesame-protocol/dist/pysesame_os3-0.6.0-py3-none-any.whl}
-printf '%s  %s\n' WHEEL_DIGEST_PENDING "$WHEEL" | sha256sum -c -
+printf '%s  %s\n' 075f7be3a72a3fe492516e496b6e4bc8af1783ee8b54852b74d8a0b158b9d60a "$WHEEL" | sha256sum -c -
 uv venv --python 3.14 .venv-test
 uv pip install --python .venv-test/bin/python -r requirements-test.txt "$WHEEL"
 uv pip check --python .venv-test/bin/python

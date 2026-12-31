@@ -21,7 +21,7 @@ def git(*args):
 def build(wheel):
     if (
         sha256(wheel).hexdigest()
-        != "WHEEL_DIGEST_PENDING"
+        != "075f7be3a72a3fe492516e496b6e4bc8af1783ee8b54852b74d8a0b158b9d60a"
     ):
         raise SystemExit("Unapproved protocol wheel: SHA256 mismatch")
     return _bundle(REV, wheel)
