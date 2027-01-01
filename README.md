@@ -30,9 +30,11 @@ https://github.com/ssttevee/ha-sesame3
 
 Discovery goes straight to credentials. For manual setup choose **Import share (text or QR)** and leave the address blank to match one nearby registered lock, or **Enter local key** and supply the address. If several match, check the lock and enter its known address.
 
-**Retry** or **Edit** can reuse a held key for 10 minutes; leave the credential fields empty to reuse it. Keep manual setup open. **Finish later in this dialog**, when offered, pauses verification. Nothing retries in the background.
+If Bluetooth fails, stay on the form. Move closer, close other Bluetooth clients, then select **Submit** again. You can edit the form directly. For 10 minutes after a connection failure, unchanged or blank key fields reuse the parsed key for the same lock. No second upload is needed. A new credential replaces the temporary one. Closing a discovery or reauthentication card can leave the flow open until the key expires.
 
-Home Assistant saves the entry only after receiving authenticated status. Turn the thumbturn by hand and check that the lock entity follows it before trying controls.
+**Weak signal?** If Home Assistant can identify one registered lock but can't finish connecting, select **Add without verifying** and **Submit**. This saves the local key now and retries automatically, even after a restart. Leave it unchecked to verify before saving. The option isn't available for a rejected key, Touch or key replacement.
+
+Until the lock returns authenticated status, it stays unavailable. Commands aren't queued. Check **Settings → System → Repairs**. If a lock silently disconnects, check range and the current key; use **Reconfigure** to correct it. Two consecutive authentication failures pause attempts and request reauthentication. Remove the entry to stop verification. Once connected, turn the thumbturn by hand and confirm that the lock entity follows it before trying controls. Your read-only choice still applies.
 
 **Protect the key.** Use a trusted connection to Home Assistant, never an online QR reader. Delete screenshots and clear the clipboard. The local key lives in the Home Assistant config entry even in read-only mode. Keep an independent owner key and encrypted backups with the recovery kit stored separately. Removing the entry doesn't revoke a copied key. For exposure or interrupted registration, contact the owner or manufacturer before resetting anything.
 
