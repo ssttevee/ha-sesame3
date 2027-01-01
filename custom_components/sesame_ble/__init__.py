@@ -12,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from pysesame_os3 import (
     AUTO_LOCK_SECONDS,
+    Advertisement,
     Client,
     Settings,
     Status,
@@ -20,9 +21,11 @@ from pysesame_os3 import (
 )
 
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
+from .target import PENDING, stable
 
 DOMAIN = "sesame_ble"
 READ_ONLY = "read_only"
+REJECTED = "verification_rejected"
 PLATFORMS = [
     Platform.LOCK,
     Platform.SENSOR,
@@ -56,6 +59,7 @@ class Sesame:
         self.settings_listeners: set[Callable[[], None]] = set()
         self.command_listeners: set[Callable[[bool], None]] = set()
         self.link: Link | None = None
+        self.probe: Link | None = None
         self.session_start: datetime | None = None
         self.last_status: datetime | None = None
         self.reconnects = 0
@@ -91,41 +95,100 @@ class Sesame:
     async def run(self, hass: HomeAssistant) -> None:
         delay = RETRY
         auth_errors = failures = 0
+        entry = self.entry
+        original = entry.data if entry else {}
         while True:
+            if original.get(REJECTED):
+                # Core suppresses reauth while Reconfigure is open. Keep the
+                # rejection across reloads and retry the flow, not the key.
+                if entry.data is not original:
+                    return
+                entry.async_start_reauth(hass)
+                if any(entry.async_get_active_flows(hass, {"reauth"})):
+                    clear_issue(hass, entry)
+                await asyncio.sleep(60)
+                continue
+            if entry and any(entry.async_get_active_flows(hass, {"reauth"})):
+                await asyncio.sleep(60)
+                continue
             async with self.slot:
-                self.link = Link(self.protocol, self.publish, self._notify_settings)
+                if entry and entry.data is not original:
+                    return  # A foreground correction won the slot; reload owns it.
+                pending = PENDING in original
+                check = None
+                if pending:
+                    identity = Advertisement(
+                        original["model"], True, bytes.fromhex(original[PENDING])
+                    )
+
+                    def check(original=original, identity=identity):
+                        return (
+                            entry.data is original
+                            and entry.runtime_data is self
+                            and entry.unique_id == self.address
+                            and not entry.disabled_by
+                            and stable(hass, self.address, identity)
+                        )
+
+                    # Keep the login session out of all entity and write paths.
+                    link = self.probe = Link(
+                        self.protocol, lambda status: None, self._notify_settings
+                    )
+                else:
+                    link = self.link = Link(
+                        self.protocol, self.publish, self._notify_settings
+                    )
                 try:
-                    await self.link.open(hass, self.address)
+                    await link.open(hass, self.address, check_target=check)
+                    if pending:
+                        data = dict(original)
+                        del data[PENDING]
+                        hass.config_entries.async_update_entry(entry, data=data)
+                        original = entry.data
+                        self.probe = None
+                        self.link = link
+                        link.publish = self.publish
+                        self.publish(self.protocol.status)
                     delay = RETRY
                     auth_errors = failures = 0
                     if self.entry:
                         clear_issue(hass, self.entry)
-                    await self.link.wait_closed()
+                    await link.wait_closed()
                 except TRANSPORT_ERRORS as err:
-                    self.link.invalidate(
+                    link.invalidate(
                         Failure.TIMEOUT
                         if isinstance(err, TimeoutError)
                         else Failure.CONNECT
                     )
-                    if self.link.failure is Failure.AUTH:
+                    if link.failure:
+                        self.last_failure = link.failure
+                    if link.failure is Failure.AUTH:
                         auth_errors += 1
                         failures = 0
-                    elif self.link.failure:
+                    elif link.failure:
                         auth_errors = 0
                         failures += 1
                 finally:
-                    await self.link.close()
+                    await link.close()
+                    self.probe = None
                     self.link = None
             if self.entry:
                 if auth_errors >= 2:
-                    clear_issue(hass, self.entry)
+                    if PENDING in original:
+                        if entry.data is not original:
+                            return
+                        hass.config_entries.async_update_entry(
+                            entry, data={**original, REJECTED: True}
+                        )
+                        original = entry.data
+                    else:
+                        clear_issue(hass, self.entry)
                     self.entry.async_start_reauth(hass)
-                elif failures == 3:
+                elif failures == 3 and PENDING not in original:
                     ir.async_create_issue(
                         hass,
                         DOMAIN,
                         "connection_" + self.entry.entry_id,
-                        config_entry_id=self.entry.entry_id,
                         is_fixable=False,
                         severity=ir.IssueSeverity.WARNING,
                         translation_key="protocol"
@@ -134,11 +197,6 @@ class Sesame:
                         translation_placeholders={"name": self.entry.title},
                     )
             await asyncio.sleep(delay)
-            while self.entry and any(
-                self.entry.async_get_active_flows(hass, {"reauth"})
-            ):
-                # Don't keep presenting a rejected key while HA awaits repair.
-                await asyncio.sleep(60)
             delay = min(delay * 2, 60)
 
     def _writable_link(self) -> Link:
@@ -198,6 +256,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
     entry.runtime_data = Sesame(entry.data["address"], entry.data["secret"], entry)
     await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
     contact.setup(hass, entry)
+    if PENDING in entry.data:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "connection_" + entry.entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="pending",
+            translation_placeholders={"name": entry.title},
+        )
     entry.async_create_background_task(
         hass, entry.runtime_data.run(hass), "Sesame BLE link"
     )

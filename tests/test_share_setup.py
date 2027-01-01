@@ -7,13 +7,12 @@ from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
-import probatio
 import test_onboarding
 import test_qr
 from homeassistant.components import bluetooth
 from homeassistant.helpers import config_validation as cv
 from test_ble import ADDRESS, KEY, Peer
-from test_ha import DOMAIN
+from test_ha import DOMAIN, to_field_list
 from test_onboarding import ADV, QR, URL, UUID
 
 
@@ -79,11 +78,11 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.assertEqual(form["errors"], {"base": "missing_advertisement"})
         other.connectable = True
         self.scan.return_value = [ADV, other]
-        form = await self.submit(action="retry")
+        form = await self.submit()
         self.assertEqual(form["errors"], {"base": "ambiguous"})
         self.assertFalse(self.peers)
         self.scan.return_value = [ADV]
-        await self.saved(await self.submit(action="retry"))
+        await self.saved(await self.submit())
 
     async def test_timeout(self):
         await self.manual()
@@ -92,30 +91,30 @@ class ShareSetup(IsolatedAsyncioTestCase):
             patch("custom_components.sesame_ble.ble.LOGIN_TIMEOUT", 0.05),
         ):
             form = await self.submit(address=ADDRESS, secret=KEY.hex(), read_only=True)
-        self.assertEqual(form["step_id"], "retry")
+        self.assertEqual(form["step_id"], "manual")
+        self.assertFalse(form["data_schema"]({})["add_without_verifying"])
         self.assertFalse(self.peers[0].is_connected)
         self.assertNotIn(KEY.hex(), str(form))
-        await self.saved(await self.submit(action="retry"))
+        await self.saved(await self.submit(address=ADDRESS))
 
-    async def test_pause_upload(self):
+    async def test_inline_upload(self):
         token = self.upload(test_qr.png(test_qr.URL))
         self.route.side_effect = TimeoutError
         with self.assertNoLogs("custom_components.sesame_ble", level="DEBUG"):
             form = await self.submit(qr_image=token, read_only=True)
-        self.assertEqual(form["step_id"], "retry")
-        fields = probatio.to_field_list(
+        self.assertEqual(form["step_id"], "share")
+        fields = to_field_list(
             form["data_schema"], custom_serializer=cv.custom_serializer
         )
-        self.assertIn("Retry", str(fields))
-        self.assertIn("Edit", str(fields))
+        self.assertIn("add_without_verifying", str(fields))
         for private in (token, KEY.hex(), test_qr.URL, test_qr.SK):
             self.assertNotIn(private, str((form, fields, self.flow.async_progress())))
-        form = await self.submit(action="later")
-        self.assertEqual(form["step_id"], "paused")
         self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))
         self.assertFalse(self.peers)
         self.route.side_effect = None
-        await self.saved(await self.submit())
+        with patch("custom_components.sesame_ble.config_flow.read_upload") as read:
+            await self.saved(await self.submit(qr_image=token))
+            read.assert_not_called()
         self.assertGreaterEqual(self.scan.call_count, 2)
 
     async def test_cancel(self):
@@ -136,12 +135,12 @@ class ShareSetup(IsolatedAsyncioTestCase):
         await self.submit(secret=URL)
         self.ad.return_value = None
         self.route.return_value = ADV
-        form = await self.submit(action="retry")
+        form = await self.submit()
         self.assertEqual(form.get("errors"), {"base": "missing_advertisement"})
         self.ad.return_value = NS(
             manufacturer_data={0x055A: bytes([7, 0, 1]) + UUID[::-1]}
         )
-        form = await self.submit(action="retry")
+        form = await self.submit()
         self.assertEqual(form["errors"], {"base": "wrong_lock"})
         self.assertFalse(self.peers)
         self.flow.async_abort(self.fid)
@@ -158,7 +157,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         with patch("custom_components.sesame_ble.config_flow.RETRY_SECONDS", 0):
             await self.submit(secret=URL)
         await asyncio.sleep(0.01)
-        self.assertEqual((await self.submit(action="retry"))["reason"], "expired")
+        self.assertEqual((await self.submit())["errors"], {"base": "expired"})
         self.assertFalse(self.peers)
 
     async def check_reopen(self, step):
@@ -168,12 +167,8 @@ class ShareSetup(IsolatedAsyncioTestCase):
         timer = flow._timer
         calls = self.route.call_count
         reopened = await self.flow.async_configure(self.fid)
-        self.assertEqual(reopened.get("step_id"), "retry")
+        self.assertEqual(reopened.get("step_id"), step)
         self.assertEqual(reopened["errors"], retry["errors"])
-        if step == "discovered":
-            await self.submit(action="later")
-            reopened = await self.flow.async_configure(self.fid)
-            self.assertEqual(reopened.get("step_id"), "paused")
         self.assertIs(flow._timer, timer)
         self.assertEqual(self.route.call_count, calls)
         flow._expire()
@@ -211,7 +206,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         await self.submit(qr_image=token, **settings)
         flow = self.flow._progress[self.fid]
         timer = flow._timer
-        form = await self.submit(action="edit")
+        form = await self.flow.async_configure(self.fid)
         self.assertIs(flow._timer, timer)
         self.assertIn("leave", str(form["description_placeholders"]).lower())
         for private in (token, KEY.hex(), test_qr.URL, test_qr.SK):

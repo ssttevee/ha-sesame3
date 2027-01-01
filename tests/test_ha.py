@@ -10,7 +10,10 @@ from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-import probatio
+try:
+    from probatio import to_field_list
+except ImportError:  # Core 2025.3
+    from voluptuous_serialize import convert as to_field_list
 from homeassistant import bootstrap, config_entries, loader
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
@@ -75,7 +78,7 @@ class Runtime(IsolatedAsyncioTestCase):
         result = await self.flow.async_configure(result["flow_id"], {"secret": "12"})
         self.assertIn("secret", result["errors"])
         # Check what the frontend receives, not selector reprs with memory addresses.
-        fields = probatio.to_field_list(
+        fields = to_field_list(
             result["data_schema"], custom_serializer=cv.custom_serializer
         )
         secret = next(field for field in fields if field["name"] == "secret")

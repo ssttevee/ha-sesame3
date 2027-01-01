@@ -33,6 +33,9 @@ class Onboarding(IsolatedAsyncioTestCase):
         from custom_components.sesame_ble import ble
 
         self.peers = []
+        self.enterContext(
+            patch.object(bluetooth, "async_discovered_service_info", return_value=[ADV])
+        )
         self.ad = self.enterContext(
             patch.object(bluetooth, "async_last_service_info", return_value=ADV)
         )
@@ -171,7 +174,7 @@ class Onboarding(IsolatedAsyncioTestCase):
             form["flow_id"], {"address": ADDRESS, "secret": URL, "read_only": True}
         )
         self.assertEqual(form["errors"], {"base": "missing_advertisement"})
-        form = await self.flow.async_configure(form["flow_id"], {"action": "edit"})
+        self.assertEqual(form["step_id"], "share")
         self.assertNotIn(URL, str(form))
         self.assertFalse(self.peers)
         submission = {"address": ADDRESS, "secret": KEY.hex()}
@@ -242,7 +245,7 @@ class Onboarding(IsolatedAsyncioTestCase):
         self.assertEqual(entry.data["secret"], KEY.hex())
         self.assertEqual(original, self.identity(entry))
         self.route.side_effect = None
-        await self.flow.async_configure(form["flow_id"], {"action": "edit"})
+        self.assertNotIn("add_without_verifying", result["data_schema"].schema)
         result = await self.flow.async_configure(form["flow_id"], {"secret": URL})
         self.assertEqual(result["reason"], "reconfigure_successful")
         await self.hass.async_block_till_done()

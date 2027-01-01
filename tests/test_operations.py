@@ -9,6 +9,7 @@ from unittest.mock import patch
 import test_ha
 import yaml
 from homeassistant.components import bluetooth
+from homeassistant.const import MAJOR_VERSION
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -55,12 +56,19 @@ class Operations(IsolatedAsyncioTestCase):
                 "p6_received", lambda ev: received.append(ev.data["kind"])
             )
         )
-        if example:
+        if example or MAJOR_VERSION == 2025:
             section = Path("README.md").read_text().split("**Core 2025.3.0 fallback**")[1]
             snippet = section.split("```yaml\n", 1)[1].split("```", 1)[0]
             observer = yaml.safe_load(
                 snippet.replace("event.front_door_home_assistant_command", entity)
             )
+            if not example:
+                # Core 2025.3 predates event.received. Apply the same event
+                # filter to the documented state-trigger fallback.
+                guard = observer["conditions"][0]
+                guard["value_template"] = guard["value_template"].replace(
+                    "== 'unlock_confirmed'", f"in {types!r}"
+                )
         else:
             observer = {
                 "triggers": [

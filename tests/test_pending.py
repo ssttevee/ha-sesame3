@@ -1,0 +1,319 @@
+"""Unverified entries are inert until the bound peer authenticates."""
+
+import asyncio
+from types import SimpleNamespace as NS
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
+
+import test_ha
+import test_qr
+import test_share_setup
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
+from test_ble import ADDRESS, KEY, Peer
+from test_ha import DOMAIN
+from test_onboarding import ADV, URL, UUID
+
+OTHER = "11:22:33:44:55:66"
+DEFER = "add_without_verifying"
+
+
+class Pending(IsolatedAsyncioTestCase):
+    asyncSetUp = test_share_setup.ShareSetup.asyncSetUp
+    submit = test_share_setup.ShareSetup.submit
+    routes = test_share_setup.ShareSetup.routes
+    manual = test_share_setup.ShareSetup.manual
+
+    async def pending(self, **values):
+        self.route.return_value = None
+        self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.02))
+        form = await self.submit(**(values or {"secret": URL}))
+        self.assertEqual(form["step_id"], "share" if not values else "manual")
+        self.assertFalse(form["data_schema"]({})[DEFER])
+        result = await self.submit(add_without_verifying=True, **values)
+        entry = result["result"]
+        await self.hass.async_block_till_done()
+        self.addAsyncCleanup(self.unload, entry.entry_id)
+        self.assertEqual(entry.data["pending_uuid"], UUID.hex())
+        self.assertIsNone(entry.runtime_data.status)
+        return entry
+
+    async def unload(self, entry_id):
+        if self.hass.config_entries.async_get_entry(entry_id):
+            await self.hass.config_entries.async_unload(entry_id)
+
+    async def test_restart_then_remove(self):
+        entry = await self.pending()
+        directory = self.hass.config.config_dir
+        await self.hass.async_start()
+        await self.hass.async_stop()
+        await test_ha.Runtime.start_core(self, directory)
+        await self.hass.config_entries.async_initialize()
+        await self.hass.config_entries.async_setup(entry.entry_id)
+        restored = self.hass.config_entries.async_get_entry(entry.entry_id)
+        self.assertEqual(dict(restored.data), dict(entry.data))
+        self.assertIsNone(restored.runtime_data.status)
+        await self.hass.config_entries.async_remove(entry.entry_id)
+        self.route.return_value = ADV
+        await asyncio.sleep(0.08)
+        self.assertFalse(self.peers)
+        self.assertIsNone(
+            ir.async_get(self.hass).async_get_issue(
+                DOMAIN, "connection_" + entry.entry_id
+            )
+        )
+
+    async def test_disconnect_then_reconfigure(self):
+        await self.manual()
+        entry = await self.pending(address=ADDRESS, secret="ab" * 16)
+
+        async def silent(peer, *args, **kwargs):
+            peer.drop()
+
+        with patch.object(Peer, "write_gatt_char", silent):
+            self.route.return_value = ADV
+            await self.until(lambda: len(self.peers) >= 3)
+            self.assertFalse(self.flow.async_progress_by_handler(DOMAIN))
+            self.assertIsNotNone(
+                ir.async_get(self.hass).async_get_issue(
+                    DOMAIN, "connection_" + entry.entry_id
+                )
+            )
+            form = await self.flow.async_init(
+                DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+            )
+            self.fid = form["flow_id"]
+            form = await self.submit(secret=URL)
+            self.assertNotIn(DEFER, form["data_schema"].schema)
+            self.assertEqual(entry.data["secret"], "ab" * 16)
+        self.assertEqual((await self.submit())["reason"], "reconfigure_successful")
+        await self.hass.async_block_till_done()
+        self.assertTrue(entry.runtime_data.status)
+        self.assertEqual(entry.data["secret"], KEY.hex())
+        self.assertNotIn("pending_uuid", entry.data)
+
+    async def test_identity_changes_during_connect(self):
+        entry = await self.pending()
+        notify = Peer.start_notify
+
+        async def changed(peer, *args):
+            await notify(peer, *args)
+            self.ad.return_value = None
+
+        with patch.object(Peer, "start_notify", changed):
+            self.route.return_value = ADV
+            await self.until(lambda: self.peers and not self.peers[0].is_connected)
+        self.assertFalse(self.peers[0].writes)
+        self.assertIn("pending_uuid", entry.data)
+
+    async def test_replayed_expired_upload(self):
+        token = test_qr.Upload.upload(self, test_qr.png(test_qr.URL))
+        self.route.return_value = None
+        await self.submit(qr_image=token)
+        self.flow._progress[self.fid]._expire()
+        with patch(
+            "custom_components.sesame_ble.config_flow.read_upload", return_value=None
+        ) as read:
+            form = await self.submit(qr_image=token, add_without_verifying=True)
+            read.assert_not_called()
+        self.assertEqual(form["errors"], {"base": "expired"})
+        self.flow.async_abort(self.fid)
+
+    async def test_manual_changed_address_or_kind(self):
+        await self.manual()
+        self.route.return_value = None
+        for values in ({"address": OTHER}, {"address": ADDRESS, "touch": True}):
+            await self.submit(address=ADDRESS, secret=KEY.hex())
+            before = self.route.call_count
+            form = await self.submit(**values, add_without_verifying=True)
+            self.assertEqual(form["errors"], {"base": "wrong_lock"})
+            self.assertEqual(before, self.route.call_count)
+        self.flow.async_abort(self.fid)
+
+    async def test_rejected_then_timeout(self):
+        await self.manual()
+        values = {"address": ADDRESS, "secret": "ab" * 16}
+
+        async def reject(peer, *args, **kwargs):
+            peer.send(bytes([7, 2, 5]))
+
+        with patch.object(Peer, "write_gatt_char", reject):
+            form = await self.submit(**values)
+            self.assertEqual(form["errors"], {"base": "invalid_auth"})
+        self.route.return_value = None
+        form = await self.submit(**values)
+        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.flow.async_abort(self.fid)
+
+    async def test_correction_in_flight_when_rejected(self):
+        await self.manual()
+        entry = await self.pending(address=ADDRESS, secret="ab" * 16)
+        form = await self.flow.async_init(
+            DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+        )
+
+        async def reject(peer, *args, **kwargs):
+            peer.send(bytes([7, 2, 5]))
+
+        with patch.object(Peer, "write_gatt_char", reject):
+            self.route.return_value = ADV
+            await self.until(lambda: len(self.peers) >= 2)
+            await asyncio.sleep(0.15)
+            self.assertEqual(len(self.peers), 2)
+            self.flow.async_abort(form["flow_id"])
+            await self.hass.config_entries.async_reload(entry.entry_id)
+            await self.until(lambda: self.flow.async_progress_by_handler(DOMAIN))
+            self.assertEqual(len(self.peers), 2)
+            self.assertEqual(
+                self.flow.async_progress_by_handler(DOMAIN)[0]["context"]["source"],
+                "reauth",
+            )
+
+    async def until(self, condition):
+        async with asyncio.timeout(3):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    async def test_reload_identity_and_recovery(self):
+        entry = await self.pending()
+        issue = "connection_" + entry.entry_id
+        registry = ir.async_get(self.hass)
+        self.assertIsNotNone(registry.async_get_issue(DOMAIN, issue))
+        self.assertEqual(
+            (await self.hass.config_entries.options.async_init(entry.entry_id))[
+                "reason"
+            ],
+            "pending",
+        )
+        for op in (
+            entry.runtime_data.command(True),
+            entry.runtime_data.sync_clock(),
+            entry.runtime_data.set_auto_lock(5),
+        ):
+            with self.assertRaises(HomeAssistantError):
+                await op
+        self.route.return_value = ADV
+        for raw in (
+            bytes([7, 0, 0]) + UUID,
+            bytes([7, 0, 1]) + UUID[::-1],
+            bytes([5, 0, 1]) + UUID,
+            bytes([9, 0, 1]) + UUID,
+        ):
+            self.ad.return_value = NS(
+                address=ADDRESS, connectable=True, manufacturer_data={0x055A: raw}
+            )
+            await self.hass.config_entries.async_reload(entry.entry_id)
+            await self.hass.async_block_till_done()
+            self.assertFalse(self.peers)
+        self.scan.return_value = [ADV, NS(**{**vars(ADV), "address": OTHER})]
+        self.ad.return_value = ADV
+        await self.hass.config_entries.async_reload(entry.entry_id)
+        await asyncio.sleep(0.05)
+        self.assertFalse(self.peers)
+        self.scan.return_value = [ADV]
+        await self.until(lambda: entry.runtime_data.status)
+        self.assertNotIn("pending_uuid", entry.data)
+        self.assertIsNone(registry.async_get_issue(DOMAIN, issue))
+        self.assertEqual(len(self.peers[0].writes), 1)
+
+    async def test_old_key_reauth(self):
+        await self.manual()
+        entry = await self.pending(address=ADDRESS, secret="ab" * 16, read_only=True)
+
+        async def reject(peer, *args, **kwargs):
+            peer.send(bytes([7, 2, 5]))
+
+        with patch.object(Peer, "write_gatt_char", reject):
+            self.route.return_value = ADV
+            await self.until(lambda: self.flow.async_progress_by_handler(DOMAIN))
+            await asyncio.sleep(0.13)
+            self.assertEqual(len(self.peers), 2)
+            self.assertIsNone(entry.runtime_data.status)
+            self.fid = self.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]
+            form = await self.submit(secret="ab" * 16)
+            self.assertEqual(form["errors"], {"base": "invalid_auth"})
+            self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertEqual((await self.submit(secret=URL))["reason"], "reauth_successful")
+        await self.hass.async_block_till_done()
+        self.assertNotIn("pending_uuid", entry.data)
+        self.assertTrue(entry.runtime_data.status)
+        self.assertTrue(entry.options["read_only"])
+
+    async def test_cancel_during_login(self):
+        from homeassistant.data_entry_flow import UnknownFlow
+
+        notify = Peer.start_notify
+
+        async def cancel(peer, char, callback):
+            self.flow.async_abort(self.fid)
+            await notify(peer, char, callback)
+
+        with patch.object(Peer, "start_notify", cancel):
+            try:
+                await self.submit(secret=URL)
+            except UnknownFlow:
+                pass
+        self.assertFalse(self.peers[0].writes)
+        self.assertFalse(self.peers[0].is_connected)
+        self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))
+
+    async def test_missing_or_ambiguous_never_offers_save(self):
+        self.route.return_value = None
+        for sightings in ([], [ADV, NS(**{**vars(ADV), "address": OTHER})]):
+            self.scan.return_value = sightings
+            form = await self.submit(secret=URL)
+            self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertFalse(self.route.called)
+        form = await self.submit(address=ADDRESS)
+        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.flow.async_abort(self.fid)
+
+    async def test_replace_and_duplicate(self):
+        self.route.return_value = None
+        await self.submit(secret=URL)
+        form = await self.submit(secret="malformed", add_without_verifying=True)
+        self.assertIn("secret", form["errors"])
+        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertEqual((await self.submit())["errors"], {"base": "choose_one"})
+        entry = await self.pending()
+        result = await self.flow.async_init(
+            DOMAIN, context={"source": "user"}, data={"secret": URL}
+        )
+        self.assertEqual(result["reason"], "already_configured")
+        self.assertEqual(self.hass.config_entries.async_entries(DOMAIN), [entry])
+
+    async def test_reconfigure_clears_active_reauth(self):
+        await self.manual()
+        entry = await self.pending(address=ADDRESS, secret="ab" * 16)
+
+        async def reject(peer, *args, **kwargs):
+            peer.send(bytes([7, 2, 5]))
+
+        with patch.object(Peer, "write_gatt_char", reject):
+            self.route.return_value = ADV
+            await self.until(lambda: self.flow.async_progress_by_handler(DOMAIN))
+        form = await self.flow.async_init(
+            DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+        )
+        self.fid = form["flow_id"]
+        self.assertEqual(
+            (await self.submit(secret=URL))["reason"], "reconfigure_successful"
+        )
+        await self.hass.async_block_till_done()
+        self.assertFalse(self.flow.async_progress_by_handler(DOMAIN))
+        self.assertIsNone(
+            ir.async_get(self.hass).async_get_issue(
+                "homeassistant", f"config_entry_reauth_{DOMAIN}_{entry.entry_id}"
+            )
+        )
+        self.assertTrue(entry.runtime_data.status)
+
+    async def test_no_retarget(self):
+        self.route.return_value = None
+        await self.submit(secret=URL)
+        self.scan.return_value = [NS(**{**vars(ADV), "address": OTHER})]
+        form = await self.submit(add_without_verifying=True)
+        self.assertEqual(form["errors"], {"base": "wrong_lock"})
+        self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))
+        self.assertEqual(self.route.call_count, 1)
+        self.flow.async_abort(self.fid)

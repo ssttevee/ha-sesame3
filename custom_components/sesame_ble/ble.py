@@ -98,8 +98,20 @@ class Link:
         self.sample_time = 0.0
         self.calibration: object | None = None
 
-    async def open(self, hass: HomeAssistant, address: str) -> None:
+    async def open(
+        self,
+        hass: HomeAssistant,
+        address: str,
+        *,
+        check_target: Callable[[], bool] | None = None,
+    ) -> None:
+        def guard() -> None:
+            if check_target and not check_target():
+                self.invalidate(Failure.NO_ROUTE)
+                raise ConnectionError
+
         def resolve() -> BLEDevice:
+            guard()
             current = bluetooth.async_ble_device_from_address(
                 hass, address, connectable=True
             )
@@ -132,9 +144,11 @@ class Link:
             self.tx = chars[WRITE]
             await self.device.start_notify(chars[NOTIFY], self._receive)
             await self._challenge.wait()
+            guard()
             await self._write(self._login)
             await self._fresh.wait()
             self._check()
+            guard()
             self._online = True
             self.publish(self.protocol.status)
 

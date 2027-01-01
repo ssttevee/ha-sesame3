@@ -1,9 +1,10 @@
-"""Validate existing credentials over a short-lived connection before saving."""
+"""Import existing credentials and verify them against one lock."""
 
 import asyncio
 import re
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from time import monotonic
 
 import voluptuous as vol
@@ -16,6 +17,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -27,21 +29,31 @@ from homeassistant.helpers.selector import (
 )
 from pysesame_os3 import Advertisement, Endpoints, parse_advertisement
 
-from . import DOMAIN, READ_ONLY, TOUCH_MODELS, SesameEntry, make_client
+from . import (
+    DOMAIN,
+    PENDING,
+    READ_ONLY,
+    REJECTED,
+    TOUCH_MODELS,
+    SesameEntry,
+    make_client,
+)
 from .ble import TRANSPORT_ERRORS, Failure, Link
 from .calibration import SAMPLE_AGE, CalibrationOptions
 from .contact import CONTACT
 from .credentials import MODELS, Credential, CredentialError, parse_credential
 from .qr import read_upload
+from .target import ADDRESS, matches, stable
 
 PASSWORD = TextSelector(
     TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
 )
-ADDRESS = re.compile(r"(?:[A-F0-9]{2}:){5}[A-F0-9]{2}")
 
 
 class MonitoringOptions(CalibrationOptions):
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
+        if PENDING in self.config_entry.data:
+            return self.async_abort(reason="pending")
         if self.config_entry.data.get("model") in TOUCH_MODELS:
             return self.async_abort(reason="touch_read_only")
         return self.async_show_menu(
@@ -60,7 +72,9 @@ class MonitoringOptions(CalibrationOptions):
                 "model": MODELS.get(entry.data.get("model"), "Sesame 5 family"),
                 "address": entry.data["address"],
                 "status": "Connected" if runtime and runtime.status else "Offline",
-                "access": "Read-only" if entry.options.get(READ_ONLY) else "Control enabled",
+                "access": "Read-only"
+                if entry.options.get(READ_ONLY)
+                else "Control enabled",
                 "contact": entry.options.get(CONTACT, "—"),
                 "locked": str(settings.lock_position) if settings else "—",
                 "unlocked": str(settings.unlock_position) if settings else "—",
@@ -159,7 +173,9 @@ class MonitoringOptions(CalibrationOptions):
         if not self._contact_ready():
             return self.async_abort(reason="contact_unavailable")
         if self._delay.raw == 5:
-            return self.async_create_entry(data={**entry.options, CONTACT: self._sensor})
+            return self.async_create_entry(
+                data={**entry.options, CONTACT: self._sensor}
+            )
         return self._save_once(
             self._write_delay, self._wait_contact, "verify_contact", "contact_saved"
         )
@@ -178,7 +194,10 @@ class MonitoringOptions(CalibrationOptions):
         try:
             link.check_idle()
             if self._delay.raw != 5:
-                if not link.protocol.status or monotonic() - link.sample_time > SAMPLE_AGE:
+                if (
+                    not link.protocol.status
+                    or monotonic() - link.sample_time > SAMPLE_AGE
+                ):
                     return False
                 Endpoints.sample(link.protocol.status)
         except (ConnectionError, ValueError):
@@ -241,6 +260,7 @@ class MonitoringOptions(CalibrationOptions):
 
 
 RETRY_SECONDS = 600
+DEFER = "add_without_verifying"
 
 
 @dataclass(frozen=True, repr=False)
@@ -251,6 +271,8 @@ class Attempt:
     touch: bool
     read_only: bool
     field: str
+    target: str = ""
+    identity: Advertisement | None = None
 
 
 class SesameFlow(ConfigFlow, domain=DOMAIN):
@@ -263,10 +285,15 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     _expired_step: str | None = None
     _timer: asyncio.TimerHandle | None = None
     _removed = False
+    _eligible = False
+    _rejected = False
+    _checking = False
+    _last_upload: bytes | None = None
 
     @callback
     def _clear(self) -> None:
         self._pending = None
+        self._eligible = False
         self._expired_step = None
         if self._timer:
             self._timer.cancel()
@@ -279,16 +306,10 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             self._clear()
             self._expired_step = step
 
-    def _expired_form(self) -> ConfigFlowResult:
-        step = self._expired_step
-        self._clear()
-        if not step or step in ("share", "manual"):
-            return self.async_abort(reason="expired")
-        return self._form(step, {"base": "expired"}, False)
-
     @callback
     def async_remove(self) -> None:
         self._removed = True
+        self._last_upload = None
         self._clear()
         super().async_remove()
 
@@ -392,71 +413,93 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             if entry.unique_id != self._address:
                 return self.async_abort(reason="unique_id_mismatch")
             self.context["title_placeholders"] = {"address": self._address}
-        pending = self._pending
-        if user_input is None and pending:
-            return self._form(
-                step, {}, pending.read_only, pending.address, pending.touch
-            )
-        if self._expired_step and not user_input:
-            return self._expired_form()
+        if self._checking:
+            return self._form(step, {"base": "busy"}, False)
+        if user_input is None:
+            if self._pending:
+                return self._retry_form(self._pending)
+            errors = {"base": "expired"} if self._expired_step else {}
+            self._clear()
+            return self._form(step, errors, False)
+        self._checking = True
+        try:
+            return await self._submit(step, user_input, entry)
+        finally:
+            self._checking = False
+
+    async def _submit(self, step, inputs, entry) -> ConfigFlowResult:
+        held = self._pending
+        expired = self._expired_step
+        defer = self._eligible and inputs.get(DEFER) is True
+        self._clear()
+        address = self._address or inputs.get("address", "").strip().upper()
+        read_only = inputs.get(READ_ONLY, False)
+        touch = (
+            entry.data.get("model") in TOUCH_MODELS
+            if entry
+            else step == "manual" and inputs.get("touch") is True
+        )
+        value = inputs.get("secret", "")
+        upload = inputs.get("qr_image")
+        # A same-step HA form can resubmit the consumed upload ID. Never
+        # open it twice, or confuse a different image with the held key.
+        digest = sha256(upload.encode()).digest() if upload else None
+        if digest and digest == self._last_upload:
+            upload = None
         errors = {}
-        if user_input is not None:
-            address = self._address or user_input.get("address", "").strip().upper()
-            value = user_input.get("secret", "")
-            upload = user_input.get("qr_image")
-            if value or upload:
-                self._clear()
-            elif self._expired_step:
-                self._clear()
-                errors["base"] = "expired"
-            elif not pending:
+        if upload:
+            self._last_upload = digest
+            decoded = await asyncio.shield(
+                self.hass.async_add_executor_job(read_upload, self.hass, upload)
+            )
+            if value:
                 errors["base"] = "choose_one"
-            if upload:
-                # Consume even on invalid addresses, conflicting input or duplicates.
-                decoded = await asyncio.shield(
-                    self.hass.async_add_executor_job(read_upload, self.hass, upload)
-                )
-                if value:
-                    errors["base"] = "choose_one"
-                elif decoded is None:
-                    errors["qr_image"] = "invalid_image"
+            elif decoded is None:
+                errors["qr_image"] = "invalid_image"
+            else:
+                value = decoded
+        elif not value and not held:
+            errors["base"] = "expired" if expired else "choose_one"
+        if address and not ADDRESS.fullmatch(address):
+            errors["address"] = "invalid_address"
+        field = "qr_image" if upload else "secret"
+        if not errors:
+            try:
+                credential = parse_credential(value) if value else held.credential
+            except CredentialError as err:
+                errors[field] = str(err)
+            else:
+                same = held and held.credential == credential
+                if (touch or step == "manual") and credential.identity:
+                    errors[field] = "manual_secret"
+                elif step == "share" and not credential.identity and not held:
+                    errors[field] = "invalid_share"
+                elif not address and not credential.identity:
+                    errors["address"] = "invalid_address"
+                elif same and (
+                    held.touch != touch
+                    or (
+                        (held.target or held.address)
+                        and address != held.address
+                        and address != held.target
+                    )
+                ):
+                    errors["base"] = "wrong_lock"
                 else:
-                    value = decoded
-            if address and not ADDRESS.fullmatch(address):
-                errors["address"] = "invalid_address"
-            if not errors:
-                touch = (
-                    entry.data.get("model") in TOUCH_MODELS
-                    if entry
-                    else not self._advertisement and user_input.get("touch") is True
-                )
-                held = self._pending
-                field = held.field if held else ("qr_image" if upload else "secret")
-                self._clear()
-                try:
-                    credential = held.credential if held else parse_credential(value)
-                except CredentialError as err:
-                    errors[field] = str(err)
-                else:
-                    if (touch or step == "manual") and credential.identity:
-                        errors[field] = "manual_secret"
-                    elif step == "share" and not credential.identity and not pending:
-                        errors[field] = "invalid_share"
-                    elif not address and not credential.identity:
-                        errors["address"] = "invalid_address"
-                    else:
-                        return await self._attempt(
-                            Attempt(
-                                step,
-                                address,
-                                credential,
-                                touch,
-                                user_input.get(READ_ONLY, False),
-                                field,
-                            ),
-                            retry=pending is not None,
-                        )
-        return self._form(step, errors, (user_input or {}).get(READ_ONLY, False))
+                    attempt = Attempt(
+                        step,
+                        address,
+                        credential,
+                        touch,
+                        read_only,
+                        field if value else held.field,
+                        held.target if same else "",
+                        held.identity if same else None,
+                    )
+                    return await self._attempt(
+                        attempt, retry=held is not None, defer=bool(defer and same)
+                    )
+        return self._form(step, errors, read_only, address, touch)
 
     def _form(
         self,
@@ -476,8 +519,10 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             fields[vol.Optional("touch", default=touch)] = bool
         if step in ("manual", "share", "discovered"):
             fields[vol.Required(READ_ONLY, default=read_only)] = bool
+            if self._eligible:
+                fields[vol.Optional(DEFER, default=False)] = bool
         schema = vol.Schema(fields)
-        if address and not self._address:
+        if ADDRESS.fullmatch(address) and not self._address:
             schema = self.add_suggested_values_to_schema(schema, {"address": address})
         return self.async_show_form(
             step_id=step,
@@ -486,7 +531,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "address": self._address or "AA:BB:CC:DD:EE:FF",
                 "held": (
-                    "Leave key inputs blank to reuse the temporary key. "
+                    "Submit again within 10 minutes. Leave key inputs unchanged or blank to reuse the key, or replace it. "
                     if self._pending
                     else ""
                 ),
@@ -500,71 +545,37 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         return self._retry_form(attempt)
 
     def _retry_form(self, attempt: Attempt) -> ConfigFlowResult:
-        error = self._retry_error
-        choices = {"retry": "Retry", "edit": "Edit"}
-        if (
-            error == "cannot_connect"
-            and attempt.step in ("share", "discovered")
-            and attempt.credential.identity
-        ):
-            choices["later"] = "Finish later in this dialog"
-        return self.async_show_form(
-            step_id="retry",
-            data_schema=vol.Schema(
-                {vol.Required("action", default="retry"): vol.In(choices)}
-            ),
-            errors={"base": error},
+        return self._form(
+            attempt.step,
+            {"base": self._retry_error},
+            attempt.read_only,
+            attempt.address,
+            attempt.touch,
         )
 
-    async def async_step_retry(
-        self, user_input: dict | None = None
-    ) -> ConfigFlowResult:
-        attempt = self._pending
-        if not attempt:
-            return self._expired_form()
-        if user_input is None:
-            return self._retry_form(attempt)
-        if user_input["action"] == "later":
-            return await self.async_step_paused()
-        if user_input["action"] == "edit":
-            return self._form(
-                attempt.step, {}, attempt.read_only, attempt.address, attempt.touch
-            )
-        self._clear()
-        return await self._attempt(attempt, retry=True)
-
-    async def async_step_paused(
-        self, user_input: dict | None = None
-    ) -> ConfigFlowResult:
-        if not self._pending:
-            return self._expired_form()
-        if user_input is None:
-            return self.async_show_form(step_id="paused", data_schema=vol.Schema({}))
-        return await self.async_step_retry({"action": "retry"})
-
     async def _attempt(
-        self, attempt: Attempt, *, retry: bool = False
+        self, attempt: Attempt, *, retry: bool, defer: bool
     ) -> ConfigFlowResult:
         if self._removed:
             return self.async_abort(reason="expired")
         address = attempt.address
         if not address:
             # Local scanners and active proxies may see the same address.
-            matches = {
-                info.address.upper()
-                for info in bluetooth.async_discovered_service_info(
-                    self.hass, connectable=True
-                )
-                if info.connectable
-                and ADDRESS.fullmatch(info.address.upper())
-                and parse_advertisement(info.manufacturer_data.get(0x055A, b""))
-                == attempt.credential.identity
-            }
-            if len(matches) != 1:
+            found = matches(self.hass, attempt.credential.identity)
+            if len(found) != 1:
                 return self._retry(
-                    attempt, "ambiguous" if matches else "missing_advertisement"
+                    attempt, "ambiguous" if found else "missing_advertisement"
                 )
-            address = matches.pop()
+            address = found.pop()
+        if attempt.target and address != attempt.target:
+            return self._form(
+                attempt.step,
+                {"base": "wrong_lock"},
+                attempt.read_only,
+                attempt.address,
+                attempt.touch,
+            )
+        attempt = replace(attempt, target=address)
         entry = None
         if attempt.step == "reconfigure":
             entry = self._get_reconfigure_entry()
@@ -575,9 +586,28 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
         if entry and (entry.unique_id != address or entry.data["address"] != address):
             return self.async_abort(reason="unique_id_mismatch")
-        data, errors = await self._validate(address, attempt, entry, retry)
+        original = entry.data if entry else None
+        data, errors = await self._validate(address, attempt, entry, retry, defer)
         if self._removed:
             return self.async_abort(reason="expired")
+        if entry and (
+            entry.data is not original
+            or self.hass.config_entries.async_get_entry(entry.entry_id) is not entry
+        ):
+            return self.async_abort(reason="expired")
+        if not entry:
+            self._abort_if_unique_id_configured()
+        if errors.get("base") == "invalid_auth":
+            self._rejected = True
+        if errors.get("base") == "cannot_connect" and (
+            identity := data.get("identity")
+        ):
+            attempt = replace(attempt, identity=identity)
+            self._eligible = (
+                not entry
+                and not self._rejected
+                and stable(self.hass, address, identity)
+            )
         if errors.get("base") in ("cannot_connect", "missing_advertisement"):
             return self._retry(attempt, errors["base"])
         if errors:
@@ -585,8 +615,19 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                 attempt.step, errors, attempt.read_only, attempt.address, attempt.touch
             )
         if entry:
-            return self.async_update_reload_and_abort(entry, data_updates=data)
-        self._abort_if_unique_id_configured()
+            updated = {**entry.data, **data}
+            updated.pop(PENDING, None)
+            updated.pop(REJECTED, None)
+            if attempt.step == "reconfigure":
+                # Core 2025.3 doesn't retire outstanding reauth on reload.
+                for flow in list(entry.async_get_active_flows(self.hass, {"reauth"})):
+                    self.hass.config_entries.flow.async_abort(flow["flow_id"])
+                    ir.async_delete_issue(
+                        self.hass,
+                        "homeassistant",
+                        f"config_entry_reauth_{DOMAIN}_{entry.entry_id}",
+                    )
+            return self.async_update_reload_and_abort(entry, data=updated)
         return self.async_create_entry(
             title=(
                 f"Sesame {TOUCH_MODELS[data['model']]} UNTESTED {address[-5:]}"
@@ -598,7 +639,12 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _validate(
-        self, address: str, attempt: Attempt, entry: SesameEntry | None, retry: bool
+        self,
+        address: str,
+        attempt: Attempt,
+        entry: SesameEntry | None,
+        retry: bool,
+        defer: bool,
     ) -> tuple[dict, dict]:
         info = bluetooth.async_last_service_info(self.hass, address, connectable=True)
         model = None
@@ -627,33 +673,78 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             model = adv.model
         if model is not None and entry and entry.data.get("model", model) != model:
             return {}, {"base": "wrong_lock"}
+        if attempt.identity and adv != attempt.identity:
+            return {}, {"base": "wrong_lock" if adv else "missing_advertisement"}
         if attempt.credential.identity:
             if not adv:
                 return {}, {"base": "missing_advertisement"}
             if adv != attempt.credential.identity:
                 return {}, {attempt.field: "wrong_lock"}
         secret = attempt.credential.secret
+        data = {"address": address, "secret": secret}
+        if model is not None:
+            data["model"] = model
+        if defer and not entry and adv and not self._rejected:
+            if not stable(self.hass, address, adv):
+                return {}, {"base": "missing_advertisement"}
+            return {**data, PENDING: adv.uuid.hex()}, {}
 
         # A lock may have only one slot. Let the running session close fully
         # before probing, without unloading entities or interrupting a command.
         runtime = getattr(entry, "runtime_data", None)
+        original = entry.data if entry else None
+        if runtime and runtime.probe:
+            runtime.probe.invalidate()
         if runtime and runtime.link:
             if runtime.link.command_pending:
                 return {}, {"base": "busy"}
             runtime.link.invalidate()
         async with runtime.slot if runtime else nullcontext():
+            if self._removed or (
+                entry
+                and (
+                    entry.data is not original
+                    or getattr(entry, "runtime_data", None) is not runtime
+                )
+            ):
+                return {}, {"base": "busy"}
             link = Link(make_client(secret, model), lambda status: None)
             try:
-                await link.open(self.hass, address)
+                pending = entry and PENDING in original
+                if pending and (not adv or adv.uuid.hex() != original[PENDING]):
+                    return {}, {"base": "wrong_lock"}
+
+                def check() -> bool:
+                    if self._removed or (
+                        entry
+                        and (
+                            entry.data is not original
+                            or getattr(entry, "runtime_data", None) is not runtime
+                        )
+                    ):
+                        return False
+                    if pending:
+                        return stable(self.hass, address, adv)
+                    if adv and info and 0x055A in info.manufacturer_data:
+                        latest = bluetooth.async_last_service_info(
+                            self.hass, address, connectable=True
+                        )
+                        return bool(
+                            latest
+                            and parse_advertisement(
+                                latest.manufacturer_data.get(0x055A, b"")
+                            )
+                            == adv
+                        )
+                    return True
+
+                await link.open(self.hass, address, check_target=check)
             except TRANSPORT_ERRORS:
                 error = {
                     Failure.AUTH: "invalid_auth",
                     Failure.PROTOCOL: "protocol",
                 }.get(link.failure, "cannot_connect")
-                return {}, {"base": error}
+                return {"identity": adv}, {"base": error}
             finally:
                 await link.close()
-        data = {"address": address, "secret": secret}
-        if model is not None:
-            data["model"] = model
         return data, {}

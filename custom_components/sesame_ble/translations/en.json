@@ -79,6 +79,7 @@
     },
     "error": {"invalid_sample": "Move away and back to the requested position, wait for a fresh stopped reading and submit promptly. Positions must differ. Check mechanical faults if this persists."},
     "abort": {
+      "pending": "Waiting for authenticated status. Check Repairs or use Reconfigure to correct the key.",
       "touch_read_only": "Touch hardware UNTESTED. Monitoring is always read-only. Use the manufacturer app to manage credentials.",
       "access_changed": "Settings changed. Reopen Access to review the current mode.",
       "contact_read_only": "To enable forwarding, open Configure → Access, turn off read-only and save separately.",
@@ -95,6 +96,10 @@
     }
   },
   "issues": {
+    "pending": {
+      "title": "Waiting to verify {name}",
+      "description": "Home Assistant saved the local key but has not received authenticated status. Check Bluetooth range, power and free connection slots. Verification retries automatically unless paused for reauthentication. Some locks disconnect silently with an old key. Use Reconfigure with the current key after a reset, or remove the entry to stop retries."
+    },
     "connection": {
       "title": "Bluetooth connection to {name} failed repeatedly",
       "description": "Check battery power, Bluetooth coverage and free connection slots on the host or active proxy. Close other clients. Sesame BLE retries automatically. If you changed the local key, use Reconfigure."
@@ -120,19 +125,20 @@
       "manual": {
         "title": "Enter local key",
         "description": "{held}Use the fixed address ({address}) and 32 hexadecimal digits. Never enter a PIN. Read-only blocks commands.",
-        "data": {"address": "Bluetooth address", "secret": "Local key", "touch": "Touch monitoring (untested, always read-only)", "read_only": "Read-only monitoring"}
+        "data_description": {"add_without_verifying": "Save the key locally and retry automatically. Unavailable until verified."},
+        "data": {"address": "Bluetooth address", "secret": "Local key", "touch": "Touch monitoring (untested, always read-only)", "read_only": "Read-only monitoring", "add_without_verifying": "Add without verifying"}
       },
       "discovered": {
         "title": "Connect to {address}",
         "description": "{held}Enter a 32-digit hex key, paste an owner or manager share or upload its QR code. Read-only blocks commands.",
-        "data_description": {"qr_image": "One cropped PNG, up to 2 MiB. Not the device label."},
-        "data": {"secret": "Local key or share text", "qr_image": "Upload QR code", "read_only": "Read-only monitoring"}
+        "data_description": {"qr_image": "One cropped PNG, up to 2 MiB. Not the device label.", "add_without_verifying": "Save the key locally and retry automatically. Unavailable until verified."},
+        "data": {"secret": "Local key or share text", "qr_image": "Upload QR code", "read_only": "Read-only monitoring", "add_without_verifying": "Add without verifying"}
       },
       "share": {
         "title": "Import share",
         "description": "{held}Paste an owner or manager ssm://UI link or sk value, or upload a QR code. Leave the address blank for automatic matching. Read-only blocks commands.",
-        "data_description": {"qr_image": "Owner or manager share only. One cropped PNG, up to 2 MiB. Not the device label."},
-        "data": {"address": "Bluetooth address (optional)", "secret": "Share text", "qr_image": "Upload QR code", "read_only": "Read-only monitoring"}
+        "data_description": {"qr_image": "One cropped PNG, up to 2 MiB. Not the device label.", "add_without_verifying": "Save the key locally and retry automatically. Unavailable until verified."},
+        "data": {"address": "Bluetooth address (optional)", "secret": "Share text", "qr_image": "Upload QR code", "read_only": "Read-only monitoring", "add_without_verifying": "Add without verifying"}
       },
       "reauth_confirm": {
         "data_description": {"qr_image": "Owner or manager share only. One cropped PNG, up to 2 MiB. Not the device label."},
@@ -145,15 +151,6 @@
         "title": "Replace the local key",
         "description": "{held}Enter the hexadecimal secret or owner or manager QR text for {address}. Verification briefly disconnects monitoring. The address and entities will not change.",
         "data": {"secret": "Local secret or share text", "qr_image": "Upload QR code"}
-      },
-      "retry": {
-        "title": "Check the Bluetooth connection",
-        "description": "Move the adapter or active proxy closer and close other Bluetooth clients. Retry or edit without another upload for 10 minutes after the failed attempt. Closing a discovery or reauthentication card does not cancel it or clear the key.",
-        "data": {"action": "Next step"}
-      },
-      "paused": {
-        "title": "Verification paused",
-        "description": "Nothing has been saved. Submit within 10 minutes of the failed attempt to retry. Keep manual setup open. A discovery card can be closed and reopened without clearing the key."
       }
     },
     "error": {
@@ -174,7 +171,7 @@
       "protocol": "Unexpected Bluetooth response. Check the model and close other clients.",
       "busy": "Wait for the current lock command to finish before changing the key.",
       "invalid_auth": "Login verification failed. Check the local key for this lock.",
-      "cannot_connect": "No verified status received. Check Bluetooth coverage and free connection slots."
+      "cannot_connect": "No verified status. Move closer or close other Bluetooth clients, then submit again."
     },
     "abort": {
       "registration_changed": "Discovery changed or disappeared. Nothing was sent. Check the physical device and its registration state before continuing.",
