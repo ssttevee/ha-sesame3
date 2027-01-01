@@ -106,7 +106,8 @@ class ShareSetup(IsolatedAsyncioTestCase):
         fields = to_field_list(
             form["data_schema"], custom_serializer=cv.custom_serializer
         )
-        self.assertIn("add_without_verifying", str(fields))
+        # The large native file drop zone pushes later controls below the fold.
+        self.assertEqual(fields[0]["name"], "add_without_verifying")
         for private in (token, KEY.hex(), test_qr.URL, test_qr.SK):
             self.assertNotIn(private, str((form, fields, self.flow.async_progress())))
         self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))

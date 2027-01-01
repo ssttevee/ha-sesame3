@@ -509,7 +509,11 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         address: str = "",
         touch: bool = False,
     ) -> ConfigFlowResult:
-        fields = {} if self._address else {vol.Optional("address"): str}
+        fields = {}
+        if self._eligible:
+            fields[vol.Optional(DEFER, default=False)] = bool
+        if not self._address:
+            fields[vol.Optional("address")] = str
         fields[vol.Optional("secret")] = PASSWORD
         if step != "manual":
             fields[vol.Optional("qr_image")] = FileSelector(
@@ -519,8 +523,6 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             fields[vol.Optional("touch", default=touch)] = bool
         if step in ("manual", "share", "discovered"):
             fields[vol.Required(READ_ONLY, default=read_only)] = bool
-            if self._eligible:
-                fields[vol.Optional(DEFER, default=False)] = bool
         schema = vol.Schema(fields)
         if ADDRESS.fullmatch(address) and not self._address:
             schema = self.add_suggested_values_to_schema(schema, {"address": address})
@@ -531,7 +533,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "address": self._address or "AA:BB:CC:DD:EE:FF",
                 "held": (
-                    "Submit again within 10 minutes. Leave key inputs unchanged or blank to reuse the key, or replace it. "
+                    "Leave key inputs blank or unchanged to reuse the key for 10 minutes. "
                     if self._pending
                     else ""
                 ),
