@@ -9,7 +9,7 @@ from uuid import uuid4
 import qrcode
 import test_onboarding
 from homeassistant.components import file_upload
-from PIL import Image
+from PIL import Image, ImageDraw
 from test_ble import ADDRESS, KEY, Peer
 from test_ha import DOMAIN
 
@@ -31,7 +31,60 @@ def png(text, *, logo=False, **kwargs):
     return output.getvalue()
 
 
+def screenshot(fmt="PNG", size=(864, 1939), *, second=False, **kwargs):
+    screen = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(screen)
+    draw.text((80, 160), "Share key", fill="black", font_size=45)
+    draw.text(
+        (90, size[1] - 300), "Manager    Encrypt QR code", fill="black", font_size=28
+    )
+    draw.rounded_rectangle((90, size[1] - 200, 180, size[1] - 150), 20, "gray")
+    code = Image.open(
+        BytesIO(png(URL, border=0, error_correction=qrcode.constants.ERROR_CORRECT_H))
+    )
+    side = 662 if size[0] == 864 else size[0] * 2 // 3
+    code = code.resize((side, side), Image.Resampling.BICUBIC)
+    mid, r = side // 2, side // 11
+    icon = ImageDraw.Draw(code)
+    icon.ellipse((mid - r, mid - r, mid + r, mid + r), 255, 0, width=6)
+    icon.text((mid - 20, mid - 20), "S", fill=0, font_size=38)
+    screen.paste(code, (100, 373 if size[0] == 864 else 560))
+    if second:
+        screen.paste(Image.open(BytesIO(png("other"))), (300, 1200))
+    output = BytesIO()
+    screen.save(output, fmt, **kwargs)
+    return output.getvalue()
+
+
 class Upload(IsolatedAsyncioTestCase):
+    async def test_screenshots(self):
+        from custom_components.sesame_ble.qr import _decode, _pixels
+
+        def check():
+            crop = Image.open(BytesIO(png(URL, border=0)))
+            jpeg_crop = BytesIO()
+            crop.resize((243, 243), Image.Resampling.BICUBIC).save(jpeg_crop, "JPEG")
+            for raw in (
+                jpeg_crop.getvalue(),
+                png(URL, logo=True, error_correction=qrcode.constants.ERROR_CORRECT_H),
+                screenshot(),
+                screenshot("JPEG"),
+                screenshot("JPEG", (1440, 3200), progressive=True),
+                screenshot(size=(1440, 3200)),
+            ):
+                self.assertEqual(_decode(_pixels(raw)), URL)
+            jpeg = screenshot("JPEG")
+            for bad in (
+                jpeg[:-2],
+                jpeg + jpeg,
+                screenshot(second=True),
+                screenshot("BMP"),
+            ):
+                with self.assertRaises(ValueError):
+                    _decode(_pixels(bad))
+
+        await self.hass.async_add_executor_job(check)
+
     asyncSetUp = test_onboarding.Onboarding.asyncSetUp
     routes = test_onboarding.Onboarding.routes
 
@@ -51,11 +104,16 @@ class Upload(IsolatedAsyncioTestCase):
     async def test_upload(self):
         self.routes()
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
-        form = await self.flow.async_configure(form["flow_id"], {"next_step_id": "share"})
-        self.assertIn("qr_image", form["data_schema"].schema)
-        token = self.upload(
-            png(URL, logo=True, error_correction=qrcode.constants.ERROR_CORRECT_H)
+        form = await self.flow.async_configure(
+            form["flow_id"], {"next_step_id": "share"}
         )
+        self.assertIn("qr_image", form["data_schema"].schema)
+        self.assertEqual(
+            form["data_schema"].schema["qr_image"].config["accept"],
+            "image/png,image/jpeg",
+        )
+        jpeg = await self.hass.async_add_executor_job(screenshot, "JPEG")
+        token = self.upload(jpeg[:2] + b"\xff\xfe\x00\x09Private" + jpeg[2:])
         with self.assertLogs(level="DEBUG") as logs:
             result = await self.flow.async_configure(
                 form["flow_id"],
@@ -76,7 +134,9 @@ class Upload(IsolatedAsyncioTestCase):
         self.routes()
         form = await self.flow.async_init(DOMAIN, context={"source": "user"})
 
-        form = await self.flow.async_configure(form["flow_id"], {"next_step_id": "share"})
+        form = await self.flow.async_configure(
+            form["flow_id"], {"next_step_id": "share"}
+        )
         self.assertNotIn("touch", form["data_schema"].schema)
 
         def image(size):
@@ -86,8 +146,10 @@ class Upload(IsolatedAsyncioTestCase):
 
         for content, error in [
             (b"junk", "invalid_image"),
-            (b"x" * (2 * 1024 * 1024 + 1), "invalid_image"),
-            (image((2049, 100)), "invalid_image"),
+            (b"x" * (5 * 1024 * 1024 + 1), "invalid_image"),
+            (image((4097, 100)), "invalid_image"),
+            (image((3000, 2001)), "invalid_image"),
+            (png("ssm://UI?t=sk&sk=unsupported&l=1", version=6), "invalid_share"),
             (image((200, 200)), "invalid_image"),
             (png("https://example.invalid/" + SK), "invalid_image"),
             (png(test_onboarding.UUID.hex(), version=6), "invalid_image"),

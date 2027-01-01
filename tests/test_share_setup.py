@@ -302,3 +302,12 @@ class ShareSetup(IsolatedAsyncioTestCase):
         steps = json.loads(path.read_text())["config"]["step"]
         for step in ("share", "discovered", "reauth_confirm", "reconfigure"):
             self.assertEqual(steps[step]["data"]["qr_image"], "Upload QR code")
+            instructions = steps[step]["description"]
+            for phrase in (
+                "Owner",
+                "Manager",
+                "Encrypt QR code, scannable for 10 min",
+                "like a key",
+                "back on",
+            ):
+                self.assertIn(phrase, instructions)

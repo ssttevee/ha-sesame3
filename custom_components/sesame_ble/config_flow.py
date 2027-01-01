@@ -470,7 +470,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             try:
                 credential = parse_credential(value) if value else held.credential
             except CredentialError as err:
-                errors[field] = str(err)
+                errors[field] = "invalid_share" if upload else str(err)
             else:
                 if (touch or step == "manual") and credential.identity:
                     errors[field] = "manual_secret"
@@ -544,7 +544,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         fields[vol.Optional("secret")] = PASSWORD
         if step != "manual":
             fields[vol.Optional("qr_image")] = FileSelector(
-                FileSelectorConfig(accept="image/png")
+                FileSelectorConfig(accept="image/png,image/jpeg")
             )
         if step == "manual":
             fields[vol.Optional("touch", default=touch)] = bool

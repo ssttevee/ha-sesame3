@@ -22,7 +22,11 @@ https://github.com/ssttevee/ha-sesame3
 
 ### Choose one credential
 
-**App share:** Use an owner or manager share from the Sesame app, not a guest key or the printed device QR. Paste the complete `ssm://UI` share link or its URL-decoded Base64 `sk` value. Alternatively, leave the text empty and upload a tightly cropped PNG screenshot of one upright share QR (up to 2 MiB). A renamed JPEG won't work. The share must match the advertised model and device ID.
+**App share:** Choose **Owner** or **Manager** in the Sesame app, not a guest key or the printed device QR. Paste the complete `ssm://UI` share link or its URL-decoded Base64 `sk` value, or leave the text empty and use **Upload QR code**. The share must match the advertised model and device ID.
+
+1. For local QR import, turn off **Encrypt QR code, scannable for 10 min**. Home Assistant cannot open the protected share.
+2. Capture one upright share QR. Turn the switch back on after capture. **Treat the screenshot like a key**: the switch does not protect an existing copy.
+3. Upload the full screenshot or a crop (PNG or JPEG, up to 5 MiB, 6 megapixels and 4096 pixels per side). If it fails, check the switch and role, then try cropping around the complete code with a white margin or paste the share text instead. Delete the screenshot after use.
 
 **Local key:** If you already have the lock's local secret, enter its 32 hexadecimal digits, not a PIN or API key. Use the fixed Bluetooth address (six colon-separated pairs), not a rotating address.
 

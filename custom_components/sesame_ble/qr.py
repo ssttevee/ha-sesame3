@@ -1,4 +1,4 @@
-"""Local screenshot reader: upright, tightly cropped, single byte-mode QR.
+"""Local screenshot reader: one upright byte-mode QR.
 
 Use Core's Pillow, not a platform-specific barcode library or an external
 service. ISO/IEC 18004 Model 2, versions 5..12 only. No camera detection,
@@ -6,6 +6,7 @@ perspective correction or general error correction. Treat the central app
 icon as known erasures and require consistent parity in every block.
 """
 
+import re
 from io import BytesIO
 from itertools import product
 from threading import Lock
@@ -15,7 +16,7 @@ from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.core import HomeAssistant
 from PIL import Image
 
-_MAX_FILE = 2 * 1024 * 1024
+_MAX_FILE = 5 * 1024 * 1024
 _DECODING = Lock()
 
 
@@ -37,13 +38,21 @@ def read_upload(hass: HomeAssistant, file_id: str) -> str | None:
         return None
 
 
-def _pixels(raw: bytes) -> Image.Image:
+def _dimensions(width: int, height: int) -> None:
+    if (
+        min(width, height) < 100
+        or max(width, height) > 4096
+        or width * height > 6_000_000
+    ):
+        raise ValueError
+
+
+def _png(raw: bytes) -> BytesIO:
     # Strip ancillary metadata before Pillow can expand compressed profiles or
     # log arbitrary chunk names. Bound dimensions before opening the image.
-    if len(raw) > _MAX_FILE or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+    if raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[8:16] != b"\x00\x00\x00\rIHDR":
         raise ValueError
-    if not all(100 <= int.from_bytes(raw[i : i + 4]) <= 2048 for i in (16, 20)):
-        raise ValueError
+    _dimensions(int.from_bytes(raw[16:20]), int.from_bytes(raw[20:24]))
     clean = BytesIO(raw[:8])
     clean.seek(8)
     pos = 8
@@ -54,24 +63,171 @@ def _pixels(raw: bytes) -> Image.Image:
             raw[end - 4 : end]
         ):
             raise ValueError
-        if kind == b"acTL" or (pos != 8 and kind == b"IHDR"):
+        if (
+            kind in (b"acTL", b"fcTL", b"fdAT")
+            or (pos != 8 and kind == b"IHDR")
+            or (kind == b"IEND" and (end != len(raw) or end != pos + 12))
+            or (kind == b"PLTE" and end - pos > 780)
+            or (kind == b"tRNS" and end - pos > 268)
+        ):
             raise ValueError
         if kind in (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"):
             clean.write(raw[pos:end])
+        elif not kind[0] & 32:
+            raise ValueError
         pos = end
         if kind == b"IEND" and end == len(raw):
             break
     else:
         raise ValueError
-    with Image.open(clean, formats=["PNG"]) as image:
-        rgba = image.convert("RGBA")
-        gray = rgba.convert("L")
-        gray.paste(255, mask=rgba.getchannel("A").point(lambda a: 255 - a))
-        dark = gray.point(lambda v: int(v < 128))
-        box = dark.getbbox()
-        if not box or box[2] - box[0] != box[3] - box[1]:
+    return clean
+
+
+def _jpeg(raw: bytes) -> BytesIO:
+    """Keep only encoding segments. Drop EXIF, profiles, comments and thumbnails."""
+    clean = BytesIO()
+    clean.write(raw[:2])
+    pos = 2
+    frame = False
+    scans = 0
+    for _ in range(256):
+        if pos + 2 > len(raw) or raw[pos] != 255:
             raise ValueError
-        return dark.crop(box)
+        marker = raw[pos + 1]
+        if marker == 0xD9 and scans and pos + 2 == len(raw):
+            clean.write(raw[pos:])
+            return clean
+        length = int.from_bytes(raw[pos + 2 : pos + 4])
+        end = pos + 2 + length
+        if length < 2 or end > len(raw):
+            raise ValueError
+        if marker in (0xC0, 0xC2):  # baseline or progressive, grayscale or RGB
+            if (
+                frame
+                or length not in (11, 17)
+                or raw[pos + 4] != 8
+                or length != 8 + 3 * raw[pos + 9]
+            ):
+                raise ValueError
+            _dimensions(
+                int.from_bytes(raw[pos + 7 : pos + 9]),
+                int.from_bytes(raw[pos + 5 : pos + 7]),
+            )
+            frame = True
+        elif marker == 0xDA:
+            scans += 1
+            if not frame or scans > 16:
+                raise ValueError
+            # Entropy bytes include escaped FF and restart markers.
+            match = re.compile(rb"\xff[^\x00\xd0-\xd7]").search(raw, end)
+            if not match or match.start() == end:
+                raise ValueError
+            end = match.start()
+        elif 0xE0 <= marker <= 0xEF or marker == 0xFE:
+            pos = end
+            continue
+        elif marker not in (0xC4, 0xDB, 0xDD):
+            raise ValueError
+        clean.write(raw[pos:end])
+        pos = end
+    raise ValueError
+
+
+def _pixels(raw: bytes) -> Image.Image:
+    if len(raw) > _MAX_FILE:
+        raise ValueError
+    jpeg = raw.startswith(b"\xff\xd8")
+    clean = _jpeg(raw) if jpeg else _png(raw)
+    with Image.open(clean, formats=["JPEG" if jpeg else "PNG"]) as image:
+        if image.has_transparency_data:
+            rgba = image.convert("RGBA")
+            gray = rgba.convert("L")
+            gray.paste(255, mask=rgba.getchannel("A").point(lambda a: 255 - a))
+        else:
+            gray = image.convert("L")
+    return _locate(gray.point(lambda v: int(v < 128)))
+
+
+def _finder(line: bytes, center: int) -> tuple[int, int] | None:
+    """Measure the five contiguous runs through a finder (1:1:3:1:1)."""
+    left = line.rfind(b"\0", 0, center) + 1
+    right = line.find(b"\0", center)
+    if right - left < 3:
+        return None
+    a = line.rfind(b"\1", 0, left) + 1
+    b = line.find(b"\1", right)
+    if not a or b == -1:
+        return None
+    start = line.rfind(b"\0", 0, a) + 1
+    end = line.find(b"\0", b)
+    if end == -1:
+        end = len(line)
+    pitch = (end - start) / 7
+    if all(
+        abs(width - pitch) <= min(1.5, pitch * 0.5)
+        for width in (a - start, left - a, b - right, end - b)
+    ):
+        return start, end
+    return None
+
+
+def _locate(dark: Image.Image) -> Image.Image:
+    """Require exactly three square bullseyes, including across unrelated codes."""
+    rows = dark.tobytes()
+    cols = dark.transpose(Image.Transpose.TRANSPOSE).tobytes()
+    w, h = dark.size
+    found = []
+    probes = 0
+    # Every three-module center crosses a sampled row, even at one pixel/module.
+    for y in range(0, h, 3):
+        row = rows[y * w : (y + 1) * w]
+        for run in re.finditer(rb"\x01{3,}", row):
+            probes += 1
+            if probes > 100_000:
+                raise ValueError
+            x = (run.start() + run.end()) // 2
+            if not (horizontal := _finder(row, x)):
+                continue
+            if not (vertical := _finder(cols[x * h : (x + 1) * h], y)):
+                continue
+            lft, right = horizontal
+            top, bottom = vertical
+            side = right - lft
+            box = (lft, top, right, bottom)
+            if abs(bottom - top - side) > 2 or side > min(w, h) // 3:
+                continue
+            # JPEG ringing can move a thresholded edge by a pixel between rows.
+            if any(all(abs(a - b) <= 1 for a, b in zip(box, old)) for old in found):
+                continue
+            if abs(2 * y - top - bottom) > side * 0.5:
+                continue
+            # Check all rings, not just a pair of intersecting data runs.
+            if all(
+                dark.getpixel(
+                    (
+                        lft + (2 * i + 1) * side // 14,
+                        top + (2 * j + 1) * (bottom - top) // 14,
+                    )
+                )
+                == (max(abs(i - 3), abs(j - 3)) != 2)
+                for i, j in product(range(7), repeat=2)
+            ):
+                found.append(box)
+                if len(found) > 3:
+                    raise ValueError
+    if len(found) != 3:
+        raise ValueError
+    tl, tr, bl = sorted(found, key=lambda box: box[0] + box[1])
+    if tr[0] < bl[0]:
+        tr, bl = bl, tr
+    left, top, right, bottom = tl[0], tl[1], tr[2], bl[3]
+    if (
+        abs(left - bl[0]) > 2
+        or abs(top - tr[1]) > 2
+        or abs(right - left - (bottom - top)) > 2
+    ):
+        raise ValueError
+    return dark.crop((left, top, right, bottom))
 
 
 # (number of blocks, parity bytes per block), indexed by format bits
@@ -89,7 +245,7 @@ _BLOCKS = {
 
 
 def _format(grid: Image.Image) -> int:
-    # The two timing lines identify the module pitch without a finder search.
+    # The two timing lines identify the module pitch within the detected square.
     n = grid.width
     for i in range(8, n - 8):
         if grid.getpixel((6, i)) != 1 - i % 2 or grid.getpixel((i, 6)) != 1 - i % 2:
