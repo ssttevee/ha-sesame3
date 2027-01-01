@@ -124,7 +124,7 @@ Seven more diagnostics are off by default. Enable only those you need. They rema
 
 | Sensor | What it tells you |
 | --- | --- |
-| Last advertisement RSSI | Signal in dBm from the newest observed advertisement, not the live connection. Less negative is stronger. Unknown after two minutes without a fresh observation. |
+| Last advertisement RSSI | Signal in dBm from the newest observed advertisement, not the live connection. Less negative is stronger. Unknown if the receiver supplied no signal or the observation is two minutes old. |
 | Last advertisement | Time of the last observation, retained even when the signal expires. |
 | Visible Bluetooth sources | Distinct receivers seen in the last two minutes. Unknown without an address. Zero does not mean disconnected. |
 | Last failure category | Most recent failure type, not necessarily an ongoing problem. |
@@ -132,7 +132,9 @@ Seven more diagnostics are off by default. Enable only those you need. They rema
 | Next retry | Scheduled retry time. Unknown when no retry is scheduled, including while awaiting a replacement key. |
 | Command response time | Milliseconds to the last matching command reply, including a rejection. Not motor travel time or proof the bolt moved. Read-only devices may never report it. |
 
-Home Assistant can filter duplicate advertisements, and some locks stop advertising while connected. Signal updates are grouped over 30 seconds. **Connected Bluetooth source** is a separate, optional lock sensor; it may be unknown or show an adapter address. **Download diagnostics** lists anonymous receiver signals, whether a known route matches, connection counts and up to five recent failure categories. It omits keys, addresses and activity history.
+Sesame BLE checks Home Assistant’s cached observations every 30 seconds and when you download diagnostics. This picks up repeated advertisements without contacting the lock. Receivers without timestamps can be missed, and some locks stop advertising while connected.
+
+**Connected Bluetooth source** is a separate, optional lock sensor; it may be unknown or show an adapter address. **Download diagnostics** lists anonymous receiver signals, whether a known route matches, connection counts and up to five recent failure categories. It omits keys, addresses and activity history.
 
 ## Troubleshoot
 

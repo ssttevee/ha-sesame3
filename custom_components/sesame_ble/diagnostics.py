@@ -12,6 +12,7 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, object]:
     if (runtime := getattr(entry, "runtime_data", None)) is None:
         return {"loaded": False}
+    runtime.radio.refresh()
     status = runtime.status
     device = runtime.link.device if status and runtime.link else None
     route = getattr(getattr(device, "_connected_scanner", None), "source", None)
