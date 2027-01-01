@@ -124,32 +124,32 @@
       },
       "manual": {
         "title": "Enter local key",
-        "description": "{held}Use the fixed address ({address}) and 32 hexadecimal digits. Never enter a PIN. Read-only blocks commands.",
+        "description": "{held}Use the fixed address ({address}) and 32 hexadecimal digits. Never enter a PIN. Read-only blocks commands.\n\nHave a QR code? Choose Import share instead. Encrypted shares require online redemption. [Why?](https://github.com/ssttevee/ha-sesame3/blob/main/README.md#why-turn-off-qr-encryption)",
         "data_description": {"add_without_verifying": "Save the key locally and retry automatically. Unavailable until verified."},
         "data": {"address": "Bluetooth address", "secret": "Local key", "touch": "Touch monitoring (untested, always read-only)", "read_only": "Read-only monitoring", "add_without_verifying": "Add without verifying"}
       },
       "discovered": {
         "title": "Connect to {address}",
-        "description": "{held}Enter a 32-digit hex key or paste a share. Read-only blocks commands.\n\nFor local QR import, choose Owner or Manager in Sesame and turn off “Encrypt QR code, scannable for 10 min”. Treat the screenshot like a key. Turn the switch back on after capture.",
+        "description": "{held}Enter a 32-digit hex key or paste a share. Read-only blocks commands.\n\nIn Sesame, choose Owner or Manager. If “Encrypt QR code, scannable for 10 min” is on, turn it off for local import. [Why?](https://github.com/ssttevee/ha-sesame3/blob/main/README.md#why-turn-off-qr-encryption)\n\nTake a new screenshot and turn the switch back on immediately. Treat the screenshot like a key. Delete it after import.",
         "data_description": {"qr_image": "One upright app QR, full screenshot or crop. PNG or JPEG, up to 5 MiB.", "add_without_verifying": "Save the key locally and retry automatically. Unavailable until verified."},
         "data": {"secret": "Local key or share text", "qr_image": "Upload QR code", "read_only": "Read-only monitoring", "add_without_verifying": "Add without verifying"}
       },
       "share": {
         "title": "Import share",
-        "description": "{held}Paste an ssm://UI link or sk value. Leave the address blank to match automatically. Read-only blocks commands.\n\nFor local QR import, choose Owner or Manager in Sesame and turn off “Encrypt QR code, scannable for 10 min”. Treat the screenshot like a key. Turn the switch back on after capture.",
+        "description": "{held}Paste an ssm://UI link or sk value. Leave the address blank to match automatically. Read-only blocks commands.\n\nIn Sesame, choose Owner or Manager. If “Encrypt QR code, scannable for 10 min” is on, turn it off for local import. [Why?](https://github.com/ssttevee/ha-sesame3/blob/main/README.md#why-turn-off-qr-encryption)\n\nTake a new screenshot and turn the switch back on immediately. Treat the screenshot like a key. Delete it after import.",
         "data_description": {"qr_image": "One upright app QR, full screenshot or crop. PNG or JPEG, up to 5 MiB.", "add_without_verifying": "Save the key locally and retry automatically. Unavailable until verified."},
         "data": {"address": "Bluetooth address (optional)", "secret": "Share text", "qr_image": "Upload QR code", "read_only": "Read-only monitoring", "add_without_verifying": "Add without verifying"}
       },
       "reauth_confirm": {
         "data_description": {"qr_image": "Owner or manager share only. One upright app QR, full screenshot or crop. PNG or JPEG, up to 5 MiB."},
         "title": "Verify the local key",
-        "description": "{held}Login failed repeatedly for {address}. Enter its current hex key or share. The entry changes only after verification.\n\nFor local QR import, choose Owner or Manager in Sesame and turn off “Encrypt QR code, scannable for 10 min”. Treat the screenshot like a key. Turn the switch back on after capture.",
+        "description": "{held}Login failed repeatedly for {address}. Enter its current hex key or share. The entry changes only after verification.\n\nIn Sesame, choose Owner or Manager. If “Encrypt QR code, scannable for 10 min” is on, turn it off for local import. [Why?](https://github.com/ssttevee/ha-sesame3/blob/main/README.md#why-turn-off-qr-encryption)\n\nTake a new screenshot and turn the switch back on immediately. Treat the screenshot like a key. Delete it after import.",
         "data": {"secret": "Local secret or share text", "qr_image": "Upload QR code"}
       },
       "reconfigure": {
         "data_description": {"qr_image": "Owner or manager share only. One upright app QR, full screenshot or crop. PNG or JPEG, up to 5 MiB."},
         "title": "Replace the local key",
-        "description": "{held}Enter the hex key or share for {address}. Verification briefly disconnects monitoring. The address and entities will not change.\n\nFor local QR import, choose Owner or Manager in Sesame and turn off “Encrypt QR code, scannable for 10 min”. Treat the screenshot like a key. Turn the switch back on after capture.",
+        "description": "{held}Enter the hex key or share for {address}. Verification briefly disconnects monitoring. The address and entities will not change.\n\nIn Sesame, choose Owner or Manager. If “Encrypt QR code, scannable for 10 min” is on, turn it off for local import. [Why?](https://github.com/ssttevee/ha-sesame3/blob/main/README.md#why-turn-off-qr-encryption)\n\nTake a new screenshot and turn the switch back on immediately. Treat the screenshot like a key. Delete it after import.",
         "data": {"secret": "Local secret or share text", "qr_image": "Upload QR code"}
       }
     },
@@ -159,10 +159,10 @@
       "expired": "The temporary key expired. Enter or upload it again.",
       "needs_setup": "This lock reports that it is unregistered. Check the physical device and open its Bluetooth discovery card. Do not enter the printed label as a key.",
       "choose_one": "Enter a secret or share text, or upload a share image. Use only one input.",
-      "invalid_image": "Could not read a supported share. Check that 10-minute encryption is off and capture one upright Owner or Manager QR. Try cropping to the code (PNG or JPEG, up to 5 MiB) or paste the share text.",
+      "invalid_image": "Could not read a supported share. Try cropping to one upright QR (PNG or JPEG, up to 5 MiB) or paste the share text. If you used a 10-minute QR, follow the instructions above.",
       "invalid_address": "Enter a Bluetooth address with six colon-separated hexadecimal pairs.",
       "invalid_secret": "Enter 32 hexadecimal digits, an ssm://UI share URL or the complete Base64 sk value.",
-      "invalid_share": "Use a Sesame 5 family Owner or Manager share, not a guest link. For QR import, turn off 10-minute encryption and capture a new code.",
+      "invalid_share": "Use a Sesame 5 family Owner or Manager share, not a guest link. If you used a 10-minute QR, follow the instructions above.",
       "wrong_lock": "The model or device ID does not match this lock. Check the selected address and share.",
       "missing_advertisement": "No matching registered lock in range. Check Bluetooth coverage and retry.",
       "ambiguous": "Several addresses match. Wait for old sightings to clear and retry, or edit to enter the known lock address.",

@@ -311,3 +311,29 @@ class ShareSetup(IsolatedAsyncioTestCase):
                 "back on",
             ):
                 self.assertIn(phrase, instructions)
+
+    async def test_share_help(self):
+        path = Path("custom_components/sesame_ble/translations/en.json")
+        config = json.loads(path.read_text())["config"]
+        why = (
+            "[Why?](https://github.com/ssttevee/ha-sesame3/blob/main/"
+            "README.md#why-turn-off-qr-encryption)"
+        )
+        self.assertIn("### Why turn off QR encryption?", Path("README.md").read_text())
+        for step in ("manual", "share", "discovered", "reauth_confirm", "reconfigure"):
+            self.assertIn(why, config["step"][step]["description"])
+        for text in config["error"].values():
+            self.assertNotIn("turn off", text.lower())
+            self.assertNotIn("encryption is off", text.lower())
+
+    async def test_unrecognized_replacement(self):
+        flow = await self.edit_upload()
+        token = self.upload(test_qr.png("https://example.invalid/" + test_qr.SK))
+        result = await self.submit(qr_image=token, add_without_verifying=True)
+        self.assertEqual(result["errors"], {"qr_image": "invalid_image"})
+        self.assertEqual(result["step_id"], "share")
+        self.assertNotIn(token, str(result))
+        self.assertIsNone(flow._pending)
+        self.assertFalse(flow._eligible)
+        self.assertEqual((await self.submit())["errors"], {"base": "choose_one"})
+        self.flow.async_abort(self.fid)

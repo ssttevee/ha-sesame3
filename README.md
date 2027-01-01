@@ -24,11 +24,17 @@ https://github.com/ssttevee/ha-sesame3
 
 **App share:** Choose **Owner** or **Manager** in the Sesame app, not a guest key or the printed device QR. Paste the complete `ssm://UI` share link or its URL-decoded Base64 `sk` value, or leave the text empty and use **Upload QR code**. The share must match the advertised model and device ID.
 
-1. For local QR import, turn off **Encrypt QR code, scannable for 10 min**. Home Assistant cannot open the protected share.
-2. Capture one upright share QR. Turn the switch back on after capture. **Treat the screenshot like a key**: the switch does not protect an existing copy.
+1. For local QR import, turn off **Encrypt QR code, scannable for 10 min**. [Why?](#why-turn-off-qr-encryption)
+2. Capture one upright share QR. Turn the switch back on immediately. **Treat the screenshot like a key** and keep it out of photo sync.
 3. Upload the full screenshot or a crop (PNG or JPEG, up to 5 MiB, 6 megapixels and 4096 pixels per side). If it fails, check the switch and role, then try cropping around the complete code with a white margin or paste the share text instead. Delete the screenshot after use.
 
 **Local key:** If you already have the lock's local secret, enter its 32 hexadecimal digits, not a PIN or API key. Use the fixed Bluetooth address (six colon-separated pairs), not a rotating address.
+
+### Why turn off QR encryption?
+
+[CANDY HOUSE moved QR decoding to its servers on August 18, 2026](https://jp.candyhouse.co/pages/changelog). The 10-minute limit controls how long someone can redeem a share. The switch only changes the share, not Bluetooth security. Sesame BLE imports the key locally without sending the QR to CANDY HOUSE, so it cannot redeem an encrypted share. An unreadable code alone doesn't tell us whether it was encrypted.
+
+Turn the switch back on immediately after capture. This does **not** revoke the reusable key in the screenshot. Avoid photo sync, delete all copies (including trash) after import, and protect Home Assistant backups.
 
 ### Connect in Home Assistant
 
