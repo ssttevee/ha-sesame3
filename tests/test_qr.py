@@ -33,7 +33,10 @@ def png(text, *, logo=False, **kwargs):
     return output.getvalue()
 
 
-def screenshot(fmt="PNG", size=(864, 1939), *, second=False, **kwargs):
+SHORT = "ssm://UI?t=sk&sk=Opaque%2Bsynthetic/token=="
+
+
+def screenshot(fmt="PNG", size=(864, 1939), *, second=False, text=URL, **kwargs):
     screen = Image.new("RGB", size, "white")
     draw = ImageDraw.Draw(screen)
     draw.text((80, 160), "Share key", fill="black", font_size=45)
@@ -41,9 +44,12 @@ def screenshot(fmt="PNG", size=(864, 1939), *, second=False, **kwargs):
         (90, size[1] - 300), "Manager    Encrypt QR code", fill="black", font_size=28
     )
     draw.rounded_rectangle((90, size[1] - 200, 180, size[1] - 150), 20, "gray")
-    code = Image.open(
-        BytesIO(png(URL, border=0, error_correction=qrcode.constants.ERROR_CORRECT_H))
+    options = (
+        {"error_correction": qrcode.constants.ERROR_CORRECT_H}
+        if text == URL
+        else {"version": 3, "error_correction": qrcode.constants.ERROR_CORRECT_L}
     )
+    code = Image.open(BytesIO(png(text, border=0, **options)))
     side = 662 if size[0] == 864 else size[0] * 2 // 3
     code = code.resize((side, side), Image.Resampling.BICUBIC)
     mid, r = side // 2, side // 11
@@ -59,6 +65,25 @@ def screenshot(fmt="PNG", size=(864, 1939), *, second=False, **kwargs):
 
 
 class Upload(IsolatedAsyncioTestCase):
+    async def test_small_codes(self):
+        from custom_components.sesame_ble.qr import _decode, _pixels
+
+        def check():
+            for fmt in ("JPEG", "PNG"):
+                with self.subTest(fmt=fmt):
+                    square = _pixels(screenshot(fmt, text=SHORT))
+                    self.assertEqual(square.size, (662, 662))
+                    self.assertEqual(_decode(square), SHORT)
+                    square.putpixel((650, 650), 1 - square.getpixel((650, 650)))
+                    with self.assertRaises(ValueError):
+                        _decode(square)
+            for version in (3, 4):
+                with self.subTest(version=version):
+                    raw = png(SHORT, version=version, border=0, error_correction=1)
+                    self.assertEqual(_decode(_pixels(raw)), SHORT)
+
+        await self.hass.async_add_executor_job(check)
+
     async def test_screenshots(self):
         from custom_components.sesame_ble.qr import _decode, _pixels
 
@@ -256,7 +281,7 @@ class Upload(IsolatedAsyncioTestCase):
         from custom_components.sesame_ble.qr import _decode, _pixels
 
         def check():
-            for version in range(5, 13):
+            for version in range(3, 13):
                 for level in range(4):
                     with self.subTest(version=version, level=level):
                         image = png(

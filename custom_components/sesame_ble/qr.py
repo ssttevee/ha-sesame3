@@ -1,7 +1,7 @@
 """Local screenshot reader: one upright byte-mode QR.
 
 Use Core's Pillow, not a platform-specific barcode library or an external
-service. ISO/IEC 18004 Model 2, versions 5..12 only. No camera detection,
+service. ISO/IEC 18004 Model 2, versions 3..12 only. No camera detection,
 perspective correction or general error correction. Treat the central app
 icon as known erasures and require consistent parity in every block.
 """
@@ -249,6 +249,8 @@ def _locate(dark: Image.Image) -> Image.Image:
 # (number of blocks, parity bytes per block), indexed by format bits
 # M, L, H, Q. Longer blocks follow shorter blocks (one more data byte).
 _BLOCKS = {
+    3: ((1, 26), (1, 15), (2, 22), (2, 18)),
+    4: ((2, 18), (1, 20), (4, 16), (2, 26)),
     5: ((2, 24), (1, 26), (4, 22), (4, 18)),
     6: ((4, 16), (2, 18), (4, 28), (4, 24)),
     7: ((4, 18), (2, 20), (5, 26), (6, 18)),
@@ -321,7 +323,12 @@ def _words(grid: Image.Image, mask: int):
                 ((x + y) % 2 + b) % 2,
             )[mask] == 0
             value = value * 2 + (grid.getpixel((x, y)) ^ flip)
-            radius = min(radius, max(abs(x - n // 2), abs(y - n // 2)))
+            dx, dy = abs(x - n // 2), abs(y - n // 2)
+            # The four corners of a 7x7 square are outside the round icon.
+            # At v3-L including them costs 12 erasures; only 11 are safe.
+            if n == 29 and dx == dy == 3:
+                continue
+            radius = min(radius, max(dx, dy))
         yield value, radius
 
 
@@ -387,7 +394,9 @@ def _decode(image: Image.Image) -> str:
             for j, block in enumerate(blocks):
                 if col != short - parity or j >= count - extra:
                     block.append(next(source))
-        data = b"".join(_repair(block, parity, n // 8) for block in blocks)
+        # Keep four spare checks even in the single low-parity v4-L block.
+        radius = 3 if version == 4 else n // 8
+        data = b"".join(_repair(block, parity, radius) for block in blocks)
         bits = "".join(f"{v:08b}" for v in data)
         bits = bits.removeprefix("011100011010")  # optional UTF-8 ECI 26
         start = 12 if version < 10 else 20
