@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
-REV = "aa15f74af45dd3d922fc420bb67650c2f908b95f"
+REV = "3325077e080b443e7913820f005fb66e97cccfe2"
 ROOT = "custom_components/sesame_ble/"
 VENDOR = ROOT + "_vendor/pysesame_os3/"
 

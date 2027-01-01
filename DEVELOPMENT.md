@@ -54,17 +54,17 @@ The first command tests working files. The second bundles committed `HEAD` in me
 
 The suite uses real Core registries, config flows, services and temporary configs with synthetic Bluetooth advertisements, routes and GATT peers. It doesn't operate hardware or test authenticated installer screens. `tools/runtime.py` checks module origin, Core version and unique matching test inventories, rejects skips and expected failures, and restricts network and subprocess operations. `tests/test_operations.py` reads the first YAML block after **Core 2025.3.0 fallback** in the README. Preserve that marker and exercise the example when editing it.
 
-## Reproduce the pinned 0.8.0 asset
+## Reproduce the pinned 0.8.1 asset
 
-`tools/build_lab.py` reads component files and LICENSE from `aa15f74af45dd3d922fc420bb67650c2f908b95f`, **not HEAD**. It checks the wheel digest, bundles the package and license under `_vendor/pysesame_os3`, rewrites protocol imports in the archive and writes a flat, deterministic ZIP. This builds locally without publishing.
+`tools/build_lab.py` reads component files and LICENSE from `3325077e080b443e7913820f005fb66e97cccfe2`, **not HEAD**. It checks the wheel digest, bundles the package and license under `_vendor/pysesame_os3`, rewrites protocol imports in the archive and writes a flat, deterministic ZIP. This builds locally without publishing.
 
 ```sh
 export LAB_ZIP="$PWD/dist/sesame_ble.zip"
 .venv-lab/bin/python tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' 26744b99fcc1e55df2b2d8e89869c9f710dea844a8b8a91a641380d969b5dfa7 "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' 5d6ade889c57f6d655d876e43f757a19547b6f8da4923a180cf2dc037644f0a6 "$LAB_ZIP" | sha256sum -c -
 ```
 
-`tools/test_lab.py` compares the pinned archive against the checkout. Run the release test from a clean checkout of the `0.8.0` tag with the wheel and ZIP paths exported above:
+`tools/test_lab.py` compares the pinned archive against the checkout. Run the release test from a clean checkout of the `0.8.1` tag with the wheel and ZIP paths exported above:
 
 ```sh
 .venv-lab/bin/python -B tools/test_lab.py -v
