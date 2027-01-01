@@ -79,8 +79,21 @@ class Upload(IsolatedAsyncioTestCase):
                         _decode(square)
             for version in (3, 4):
                 with self.subTest(version=version):
-                    raw = png(SHORT, version=version, border=0, error_correction=1)
-                    self.assertEqual(_decode(_pixels(raw)), SHORT)
+                    raw = png(
+                        SHORT,
+                        version=version,
+                        border=0,
+                        error_correction=qrcode.constants.ERROR_CORRECT_L,
+                    )
+                    square = _pixels(raw)
+                    self.assertEqual(square.width, 5 * (17 + 4 * version))
+                    self.assertEqual(_decode(square), SHORT)
+                    mid = square.width // 2
+                    box = (mid - 14, mid - 14, mid + 14, mid + 14)
+                    ImageDraw.Draw(square).ellipse(box, 0)
+                    self.assertEqual(_decode(square), SHORT)
+            with self.assertRaises(ValueError):
+                _pixels(screenshot(text=SHORT, second=True))
 
         await self.hass.async_add_executor_job(check)
 
@@ -127,6 +140,23 @@ class Upload(IsolatedAsyncioTestCase):
         self.addCleanup(lambda: self.assertFalse(data.file_dir(token).exists()))
         self.addCleanup(lambda: self.assertNotIn(token, data.files))
         return token
+
+    async def test_short_discovery(self):
+        self.routes()
+        form = await self.flow.async_init(
+            DOMAIN, context={"source": "bluetooth"}, data=test_onboarding.ADV
+        )
+        token = self.upload(screenshot(text=SHORT))
+        with self.assertLogs(level="DEBUG") as logs:
+            logging.getLogger(__name__).debug("Begin short share test")
+            for field, value in (("qr_image", token), ("secret", SHORT)):
+                form = await self.flow.async_configure(form["flow_id"], {field: value})
+                self.assertEqual(form["errors"], {field: "short_share"})
+                self.assertNotIn("Opaque", str(form))
+        for private in ("Opaque", token, "private.png"):
+            self.assertNotIn(private, str(logs.output))
+        self.assertFalse(self.peers)
+        self.flow.async_abort(form["flow_id"])
 
     async def test_samsung_trailer(self):
         self.routes()
@@ -214,6 +244,8 @@ class Upload(IsolatedAsyncioTestCase):
             (image((3000, 2001)), "invalid_image"),
             (png("ssm://UI?t=sk&sk=unsupported&l=1", version=6), "invalid_share"),
             (image((200, 200)), "invalid_image"),
+            (png("ssm://UI?t=sk&sk=x&l=2", version=3), "invalid_share"),
+            (png("ssm://UI?t=sk&sk=x&n=name", version=3), "invalid_share"),
             (png("https://example.invalid/" + SK), "invalid_image"),
             (png(test_onboarding.UUID.hex(), version=6), "invalid_image"),
             (png(KEY.hex(), version=6), "invalid_image"),
