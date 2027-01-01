@@ -130,6 +130,36 @@ class Pending(IsolatedAsyncioTestCase):
             self.assertEqual(before, self.route.call_count)
         self.flow.async_abort(self.fid)
 
+    async def test_manual_connected_without_advertisement_cannot_retarget(self):
+        await self.manual()
+        self.ad.return_value = None
+        with (
+            patch.object(Peer, "status"),
+            patch("custom_components.sesame_ble.ble.LOGIN_TIMEOUT", 0.05),
+        ):
+            form = await self.submit(address=ADDRESS, secret=KEY.hex())
+        self.assertEqual(form["errors"], {"base": "cannot_connect"})
+        self.assertTrue(self.peers[0].writes)
+        self.route.reset_mock()
+        self.route.return_value = None
+        form = await self.submit(address=OTHER)
+        self.assertEqual(form["errors"], {"base": "wrong_lock"})
+        self.route.assert_not_called()
+        self.flow.async_abort(self.fid)
+
+    async def test_invalid_address_does_not_release_binding(self):
+        await self.manual()
+        self.route.return_value = None
+        await self.submit(address=ADDRESS, secret=KEY.hex())
+        self.route.reset_mock()
+        form = await self.submit(address="AA:BB", add_without_verifying=True)
+        self.assertEqual(form["errors"], {"address": "invalid_address"})
+        self.assertNotIn(DEFER, form["data_schema"].schema)
+        form = await self.submit(address=OTHER)
+        self.assertEqual(form["errors"], {"base": "wrong_lock"})
+        self.route.assert_not_called()
+        self.flow.async_abort(self.fid)
+
     async def test_rejected_then_timeout(self):
         await self.manual()
         values = {"address": ADDRESS, "secret": "ab" * 16}
@@ -143,7 +173,37 @@ class Pending(IsolatedAsyncioTestCase):
         self.route.return_value = None
         form = await self.submit(**values)
         self.assertNotIn(DEFER, form["data_schema"].schema)
+        form = await self.submit(address=ADDRESS, secret=KEY.hex())
+        self.assertFalse(form["data_schema"]({})[DEFER])
+        form = await self.submit(**values, add_without_verifying=True)
+        self.assertNotIn(DEFER, form["data_schema"].schema)
         self.flow.async_abort(self.fid)
+
+    async def correction_without_advertisement(self, source):
+        await self.manual()
+        entry = await self.pending(address=ADDRESS, secret="ab" * 16)
+        form = await self.flow.async_init(
+            DOMAIN,
+            context={"source": source, "entry_id": entry.entry_id},
+            data=entry.data if source == "reauth" else None,
+        )
+        self.fid = form["flow_id"]
+        self.ad.return_value = None
+        form = await self.submit(secret=KEY.hex())
+        self.assertEqual(form["errors"], {"base": "missing_advertisement"})
+        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertEqual(entry.data["secret"], "ab" * 16)
+        self.ad.return_value = self.route.return_value = ADV
+        self.assertEqual((await self.submit())["reason"], source + "_successful")
+        await self.hass.async_block_till_done()
+        self.assertEqual(entry.data["secret"], KEY.hex())
+        self.assertNotIn("pending_uuid", entry.data)
+
+    async def test_pending_reconfigure_without_advertisement(self):
+        await self.correction_without_advertisement("reconfigure")
+
+    async def test_pending_reauth_without_advertisement(self):
+        await self.correction_without_advertisement("reauth")
 
     async def test_correction_in_flight_when_rejected(self):
         await self.manual()
@@ -307,6 +367,21 @@ class Pending(IsolatedAsyncioTestCase):
             )
         )
         self.assertTrue(entry.runtime_data.status)
+
+    async def test_edited_share_address_rechecks_identity_before_contact(self):
+        self.route.return_value = None
+        await self.submit(secret=URL)
+        self.ad.return_value = NS(
+            address=OTHER,
+            connectable=True,
+            manufacturer_data={0x055A: bytes([7, 0, 1]) + UUID[::-1]},
+        )
+        self.route.reset_mock()
+        form = await self.submit(address=OTHER, add_without_verifying=True)
+        self.assertEqual(form["errors"], {"secret": "wrong_lock"})
+        self.route.assert_not_called()
+        self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))
+        self.flow.async_abort(self.fid)
 
     async def test_no_retarget(self):
         self.route.return_value = None
