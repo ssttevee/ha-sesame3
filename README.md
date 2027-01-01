@@ -34,7 +34,11 @@ https://github.com/ssttevee/ha-sesame3
 
 [CANDY HOUSE moved QR decoding to its servers on August 18, 2026](https://jp.candyhouse.co/pages/changelog). The 10-minute limit controls how long someone can redeem a share. The switch only changes the share, not Bluetooth security. Sesame BLE imports the key locally without sending the QR to CANDY HOUSE, so it cannot redeem an encrypted share. An unreadable code alone doesn't tell us whether it was encrypted.
 
+**Privacy:** When a share is redeemed through CANDY HOUSE’s servers, the service could observe when and how often a lock’s shares are redeemed and, if the request is tied to an account, who redeemed them. This describes what the service could learn, not a claim that it logs or tracks sharing. Sesame BLE imports the key locally, so this import sends no redemption request to CANDY HOUSE. Creating or sending a share in the vendor app is a separate step.
+
 Turn the switch back on immediately after capture. This does **not** revoke the reusable key in the screenshot. Avoid photo sync, delete all copies (including trash) after import, and protect Home Assistant backups.
+
+“This looks like a 10-minute encrypted share” is a hint, not proof. It means the pasted link or decoded QR contains only `t=sk` and a nonempty `sk`, without a role or name. An incomplete link can look the same, and other encrypted shares may not match. Check the setting in the app and [capture a fresh share](#choose-one-credential) rather than editing the link.
 
 ### Connect in Home Assistant
 
