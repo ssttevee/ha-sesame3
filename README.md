@@ -4,7 +4,7 @@ Lock or unlock your Sesame, see manual turns and battery warnings, and automate 
 
 ## Install from Marketplace
 
-Sesame BLE 0.8.1 requires **Home Assistant Core 2025.3.0 or newer**. Use [standalone HACS](#older-installers) before Core 2026.11. On newer versions, sign in as an administrator and open **Settings → Marketplace → Add from link**. Paste this repository into **GitHub link**:
+Sesame BLE 0.8.2 requires **Home Assistant Core 2025.3.0 or newer**. Use [standalone HACS](#older-installers) before Core 2026.11. On newer versions, sign in as an administrator and open **Settings → Marketplace → Add from link**. Paste this repository into **GitHub link**:
 
 ```text
 https://github.com/ssttevee/ha-sesame3
@@ -137,7 +137,7 @@ For protocol design, compatibility checks and builds, see [DEVELOPMENT.md](DEVEL
 
 ## Older installers
 
-**Standalone HACS (before Core 2026.11):** In **HACS → ⋮ → Custom repositories**, paste the repository URL above, select **Integration → Add**, then **Sesame BLE → Download**. Choose 0.8.1 or a later compatible release. Restart and add the integration as above.
+**Standalone HACS (before Core 2026.11):** In **HACS → ⋮ → Custom repositories**, paste the repository URL above, select **Integration → Add**, then **Sesame BLE → Download**. Choose 0.8.2 or a later compatible release. Restart and add the integration as above.
 
 **Manual ZIP fallback:** Back up first. Download **`sesame_ble.zip`** from a [compatible release][21], not GitHub's source archives. Verify its SHA-256 against the release asset. Extract into an empty `sesame_ble` directory with `manifest.json` and `_vendor` directly inside. Move any old folder outside `custom_components`, then place the new one at `/config/custom_components/sesame_ble`. Restart and add the integration. No pip step. To roll back, restore the old folder and restart or restore your backup.
 
