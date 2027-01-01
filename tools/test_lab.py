@@ -28,7 +28,7 @@ class Lab(unittest.TestCase):
         self.assertIs(config["zip_release"], True)
         self.assertEqual(config["filename"], "sesame_ble.zip")
         self.assertEqual(manifest["domain"], "sesame_ble")
-        self.assertEqual(manifest["version"], "0.8.1")
+        self.assertEqual(manifest["version"], "0.8.2")
         repo = "https://github.com/ssttevee/ha-sesame3"
         for key, url in (("documentation", repo), ("issue_tracker", repo + "/issues")):
             with self.subTest(key=key):
