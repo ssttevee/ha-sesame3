@@ -47,6 +47,22 @@ def _dimensions(width: int, height: int) -> None:
         raise ValueError
 
 
+def _check_tail(raw: bytes, end: int) -> None:
+    """Allow Samsung's SEF envelope without reading its metadata records."""
+    if end == len(raw):
+        return
+    size = int.from_bytes(raw[-8:-4], "little")
+    index = len(raw) - 8 - size
+    if (
+        not raw.endswith(b"SEFT")
+        or index <= end
+        or size < 24
+        or raw[index : index + 4] != b"SEFH"
+        or size != 12 + 12 * int.from_bytes(raw[index + 8 : index + 12], "little")
+    ):
+        raise ValueError
+
+
 def _png(raw: bytes) -> BytesIO:
     # Strip ancillary metadata before Pillow can expand compressed profiles or
     # log arbitrary chunk names. Bound dimensions before opening the image.
@@ -66,7 +82,7 @@ def _png(raw: bytes) -> BytesIO:
         if (
             kind in (b"acTL", b"fcTL", b"fdAT")
             or (pos != 8 and kind == b"IHDR")
-            or (kind == b"IEND" and (end != len(raw) or end != pos + 12))
+            or (kind == b"IEND" and end != pos + 12)
             or (kind == b"PLTE" and end - pos > 780)
             or (kind == b"tRNS" and end - pos > 268)
         ):
@@ -76,11 +92,10 @@ def _png(raw: bytes) -> BytesIO:
         elif not kind[0] & 32:
             raise ValueError
         pos = end
-        if kind == b"IEND" and end == len(raw):
-            break
-    else:
-        raise ValueError
-    return clean
+        if kind == b"IEND":
+            _check_tail(raw, end)
+            return clean
+    raise ValueError
 
 
 def _jpeg(raw: bytes) -> BytesIO:
@@ -94,8 +109,9 @@ def _jpeg(raw: bytes) -> BytesIO:
         if pos + 2 > len(raw) or raw[pos] != 255:
             raise ValueError
         marker = raw[pos + 1]
-        if marker == 0xD9 and scans and pos + 2 == len(raw):
-            clean.write(raw[pos:])
+        if marker == 0xD9 and scans:
+            _check_tail(raw, pos + 2)
+            clean.write(raw[pos : pos + 2])
             return clean
         length = int.from_bytes(raw[pos + 2 : pos + 4])
         end = pos + 2 + length

@@ -1,7 +1,9 @@
 """Synthetic shares only. Never use a real lock export as a fixture."""
 
+import logging
 from io import BytesIO
 from pathlib import Path
+from struct import pack
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -100,6 +102,42 @@ class Upload(IsolatedAsyncioTestCase):
         self.addCleanup(lambda: self.assertFalse(data.file_dir(token).exists()))
         self.addCleanup(lambda: self.assertNotIn(token, data.files))
         return token
+
+    async def test_samsung_trailer(self):
+        self.routes()
+        self.ad.return_value = None
+        name = b"Samsung_Capture_Info"
+        marker = "PrivateTrailerMarker"
+        record = pack("<HHI", 0, 0xC51, len(name)) + name + marker.encode()
+        index = b"SEFH" + pack("<IIHHII", 107, 1, 0, 0xC51, len(record), len(record))
+        trailer = record + index + pack("<I", len(index)) + b"SEFT"
+        for fmt in ("PNG", "JPEG"):
+            raw = await self.hass.async_add_executor_job(screenshot, fmt)
+            form = await self.flow.async_init(DOMAIN, context={"source": "user"})
+            flow_id = form["flow_id"]
+            await self.flow.async_configure(flow_id, {"next_step_id": "share"})
+            with (
+                self.assertLogs(level="DEBUG") as logs,
+                patch.object(Image, "open", wraps=Image.open) as opened,
+            ):
+                # assertLogs requires a record even when the decoder is silent.
+                logging.getLogger(__name__).debug("Begin upload")
+                for content, error in (
+                    (raw[:-2] + trailer, "invalid_image"),
+                    (raw + trailer[:-1], "invalid_image"),
+                    (raw + bytes(5 * 1024 * 1024) + trailer, "invalid_image"),
+                    (raw + trailer, "missing_advertisement"),
+                ):
+                    token = self.upload(content)
+                    form = await self.flow.async_configure(
+                        flow_id, {"address": ADDRESS, "qr_image": token}
+                    )
+                    self.assertIn(error, form["errors"].values())
+                    self.assertNotIn(marker, str(form))
+            self.assertNotIn(marker, str(logs.output))
+            opened.assert_called_once()
+            self.assertNotIn(marker.encode(), opened.call_args.args[0].getvalue())
+            self.flow.async_abort(flow_id)
 
     async def test_upload(self):
         self.routes()
