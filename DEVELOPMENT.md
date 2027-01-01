@@ -56,12 +56,12 @@ The suite uses real Core registries, config flows, services and temporary config
 
 ## Reproduce the pinned 0.8.1 asset
 
-`tools/build_lab.py` reads component files and LICENSE from `3325077e080b443e7913820f005fb66e97cccfe2`, **not HEAD**. It checks the wheel digest, bundles the package and license under `_vendor/pysesame_os3`, rewrites protocol imports in the archive and writes a flat, deterministic ZIP. This builds locally without publishing.
+`tools/build_lab.py` reads component files and LICENSE from `cad924be854fdbe6be58b43db0213104c3011f12`, **not HEAD**. It checks the wheel digest, bundles the package and license under `_vendor/pysesame_os3`, rewrites protocol imports in the archive and writes a flat, deterministic ZIP. This builds locally without publishing.
 
 ```sh
 export LAB_ZIP="$PWD/dist/sesame_ble.zip"
 .venv-lab/bin/python tools/build_lab.py "$WHEEL" "$LAB_ZIP"
-printf '%s  %s\n' 5d6ade889c57f6d655d876e43f757a19547b6f8da4923a180cf2dc037644f0a6 "$LAB_ZIP" | sha256sum -c -
+printf '%s  %s\n' a2a88b8650bee6abf2d798234692ecdc419470d30c914d07597d80ecde3b68cf "$LAB_ZIP" | sha256sum -c -
 ```
 
 `tools/test_lab.py` compares the pinned archive against the checkout. Run the release test from a clean checkout of the `0.8.1` tag with the wheel and ZIP paths exported above:
