@@ -95,6 +95,9 @@ class Link:
         self._mechanical_error: Failure | None = None
         self._writing: asyncio.Timeout | None = None
         self._online = False
+        self.phase: Callable[[str], None] | None = None
+        self.response: Callable[[int], None] | None = None
+        self._sent: float | None = None
         self.sample_time = 0.0
         self.calibration: object | None = None
 
@@ -121,6 +124,8 @@ class Link:
             return current
 
         device = resolve()
+        if self.phase:
+            self.phase("connecting")
         async with asyncio.timeout(LOGIN_TIMEOUT):
             self.device = await establish_connection(
                 # HA installs its proxy-aware wrapper at Bluetooth setup.
@@ -142,6 +147,8 @@ class Link:
             if WRITE not in chars or NOTIFY not in chars:
                 raise ConnectionError
             self.tx = chars[WRITE]
+            if self.phase:
+                self.phase("authenticating")
             await self.device.start_notify(chars[NOTIFY], self._receive)
             await self._challenge.wait()
             guard()
@@ -266,7 +273,9 @@ class Link:
         try:
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 self._check()
-                await self._write(build())
+                packets = build()
+                self._sent = monotonic()
+                await self._write(packets)
                 while True:
                     if self._mechanical_error:
                         raise MechanicalError(self._mechanical_error)
@@ -305,6 +314,7 @@ class Link:
             self.invalidate()
             raise
         finally:
+            self._sent = None
             self._pending = None
             self._released.set()
             self._intent = None
@@ -413,6 +423,10 @@ class Link:
             if self._pending:
                 self._pending.set()
         elif isinstance(result.event, Reply) and self._pending:
+            # The protocol matches the pending opcode; ContactReply is separate.
+            if self.response and self._sent is not None:
+                self.response(round((monotonic() - self._sent) * 1000))
+                self._sent = None
             if result.event.result:
                 self.invalidate(Failure.REJECTED)
                 return

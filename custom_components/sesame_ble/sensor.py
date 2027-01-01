@@ -7,7 +7,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfElectricPotential
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfElectricPotential, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -16,12 +16,26 @@ from .entity import SesameEntity
 
 PARALLEL_UPDATES = 0
 
+HEALTH = {
+    "connection_state": (SensorDeviceClass.ENUM, None),
+    "last_failure": (None, None),
+    "consecutive_failures": (None, None),
+    "next_retry": (SensorDeviceClass.TIMESTAMP, None),
+    "response_ms": (SensorDeviceClass.DURATION, UnitOfTime.MILLISECONDS),
+    "rssi": (SensorDeviceClass.SIGNAL_STRENGTH, "dBm"),
+    "last_advertisement": (SensorDeviceClass.TIMESTAMP, None),
+    "visible_sources": (None, None),
+}
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: SesameEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
+    async_add_entities([Health(entry, key) for key in HEALTH])
+    if not entry.runtime_data.address:
+        return
     if (model := entry.data.get("model")) in TOUCH_MODELS:
         sensors = [
             CellVoltage(entry, "cell_voltage"),
@@ -136,3 +150,41 @@ class LastStatus(History):
     @property
     def native_value(self) -> datetime | None:
         return self.sesame.last_status
+
+
+class Health(History):
+    """Entry identity survives address resolution without a placeholder device."""
+
+    def __init__(self, entry: SesameEntry, key: str):
+        super().__init__(entry, key)
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        if not self.sesame.address:
+            self._attr_device_info = None
+        self._attr_device_class, self._attr_native_unit_of_measurement = HEALTH[key]
+        if key == "connection_state":
+            self._attr_entity_registry_enabled_default = True
+            self._attr_options = [
+                "waiting_for_discovery", "connecting", "authenticating",
+                "connected", "retry", "authentication_failed",
+            ]
+        self._radio = key in {"rssi", "last_advertisement", "visible_sources"}
+
+    async def async_added_to_hass(self) -> None:
+        listeners = self.sesame.radio.listeners if self._radio else self.sesame.health_listeners
+        previous = self.native_value
+
+        def changed():
+            nonlocal previous
+            if previous != (value := self.native_value):
+                previous = value
+                self.async_write_ha_state()
+
+        listeners.add(changed)
+        self.async_on_remove(lambda: listeners.discard(changed))
+
+    @property
+    def native_value(self):
+        key = self._attr_translation_key
+        if key == "visible_sources":
+            return len(self.sesame.radio.fresh) if self.sesame.address else None
+        return getattr(self.sesame.radio if self._radio else self.sesame, key)

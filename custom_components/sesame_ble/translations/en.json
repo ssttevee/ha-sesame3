@@ -18,6 +18,18 @@
       }
     },
     "sensor": {
+      "connection_state": {"name": "Connection state", "state": {
+        "waiting_for_discovery": "Waiting for discovery", "connecting": "Connecting",
+        "authenticating": "Authenticating", "connected": "Connected",
+        "retry": "Retry scheduled", "authentication_failed": "Authentication failed"
+      }},
+      "rssi": {"name": "Last advertisement RSSI"},
+      "last_advertisement": {"name": "Last advertisement"},
+      "visible_sources": {"name": "Visible Bluetooth sources"},
+      "last_failure": {"name": "Last failure category"},
+      "consecutive_failures": {"name": "Consecutive failures"},
+      "next_retry": {"name": "Next retry"},
+      "response_ms": {"name": "Command response time"},
       "cards": {"name": "Registered cards"},
       "fingerprints": {"name": "Registered fingerprints"},
       "passcodes": {"name": "Registered passcodes"},
