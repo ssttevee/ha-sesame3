@@ -31,6 +31,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.assertEqual(form["menu_options"], ["share", "manual"])
         share = await self.submit(next_step_id="share")
         self.assertFalse(share["data_schema"]({})["add_without_verifying"])
+        self.assertEqual(list(share["data_schema"].schema)[-1], "add_without_verifying")
         self.assertNotIn("touch", share["data_schema"].schema)
 
     async def manual(self):
@@ -39,6 +40,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.fid = menu["flow_id"]
         form = await self.submit(next_step_id="manual")
         self.assertFalse(form["data_schema"]({})["add_without_verifying"])
+        self.assertEqual(list(form["data_schema"].schema)[-1], "add_without_verifying")
         self.assertNotIn("qr_image", form["data_schema"].schema)
 
     async def submit(self, **data):
@@ -165,8 +167,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         fields = to_field_list(
             form["data_schema"], custom_serializer=cv.custom_serializer
         )
-        # The large native file drop zone pushes later controls below the fold.
-        self.assertEqual(fields[0]["name"], "add_without_verifying")
+        self.assertEqual(fields[-1]["name"], "add_without_verifying")
         for private in (token, KEY.hex(), test_qr.URL, test_qr.SK):
             self.assertNotIn(private, str((form, fields, self.flow.async_progress())))
         self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))

@@ -546,8 +546,6 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         touch: bool = False,
     ) -> ConfigFlowResult:
         fields = {}
-        if step in ("share", "manual") or self._eligible:
-            fields[vol.Optional(DEFER, default=False)] = bool
         if not self._address:
             fields[vol.Optional("address")] = str
         fields[vol.Optional("secret")] = PASSWORD
@@ -559,6 +557,8 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             fields[vol.Optional("touch", default=touch)] = bool
         if step in ("manual", "share", "discovered"):
             fields[vol.Required(READ_ONLY, default=read_only)] = bool
+        if step in ("share", "manual") or self._eligible:
+            fields[vol.Optional(DEFER, default=False)] = bool
         schema = vol.Schema(fields)
         if ADDRESS.fullmatch(address) and not self._address:
             schema = self.add_suggested_values_to_schema(schema, {"address": address})
