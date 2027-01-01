@@ -322,7 +322,13 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.assertIn("### Why turn off QR encryption?", Path("README.md").read_text())
         for step in ("manual", "share", "discovered", "reauth_confirm", "reconfigure"):
             self.assertIn(why, config["step"][step]["description"])
-        for text in config["error"].values():
+        for key, text in config["error"].items():
+            if key == "short_share":
+                self.assertIn("turn off “Encrypt QR code, scannable for 10 min”", text)
+                self.assertIn("create a new share", text)
+                self.assertIn("turn encryption back on", text)
+                self.assertNotIn("above", text)
+                continue
             self.assertNotIn("turn off", text.lower())
             self.assertNotIn("encryption is off", text.lower())
 
