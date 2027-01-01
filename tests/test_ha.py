@@ -41,6 +41,8 @@ class Runtime(IsolatedAsyncioTestCase):
         await loader.async_get_custom_components(hass)
         await bootstrap.async_load_base_functionality(hass)
         hass.config.components.add("bluetooth")
+        self.enterContext(patch.object(bluetooth, "async_register_callback"))
+        self.enterContext(patch.object(bluetooth, "async_scanner_devices_by_address", return_value=[]))
         hass.config.components.add("file_upload")
         self.enterContext(
             patch.object(bluetooth, "async_last_service_info", return_value=None)
@@ -243,6 +245,11 @@ class Runtime(IsolatedAsyncioTestCase):
                 await download(),
                 {
                     "connected": True,
+                    "attempts": 1,
+                    "consecutive_failures": 0,
+                    "recent_failures": [],
+                    "connected_source_known": True,
+                    "receivers": [],
                     "reconnects": 0,
                     "last_failure": None,
                     "cell_mv": 2800,
@@ -257,6 +264,11 @@ class Runtime(IsolatedAsyncioTestCase):
                 await download(),
                 {
                     "connected": False,
+                    "attempts": 1,
+                    "consecutive_failures": 1,
+                    "recent_failures": ["command_transport"],
+                    "connected_source_known": False,
+                    "receivers": [],
                     "reconnects": 0,
                     "last_failure": "command_transport",
                     "cell_mv": None,
@@ -496,8 +508,12 @@ class Runtime(IsolatedAsyncioTestCase):
         self.assertEqual(entry.state, config_entries.ConfigEntryState.LOADED)
         await asyncio.wait_for(host.login.wait(), 1)
         (lock,) = hass.states.async_entity_ids("lock")
-        (battery,) = hass.states.async_entity_ids("sensor")
         registry = er.async_get(hass)
+        battery = registry.async_get_entity_id("sensor", DOMAIN, ADDRESS)
+        health = registry.async_get_entity_id("sensor", DOMAIN, entry.entry_id + "_connection_state")
+        self.assertCountEqual(hass.states.async_entity_ids("sensor"), [battery, health])
+        self.assertEqual(hass.states.get(health).state, "authenticating")
+        self.assertEqual(registry.async_get(health).entity_category, "diagnostic")
         self.assertTrue(registry.async_get(lock).device_id)
         self.assertEqual(
             registry.async_get(lock).device_id, registry.async_get(battery).device_id
@@ -524,6 +540,7 @@ class Runtime(IsolatedAsyncioTestCase):
         host.status(2)
         await asyncio.sleep(0)
         self.assertEqual(states(), ["locked", "50", "off", "off"])
+        self.assertEqual(hass.states.get(health).state, "connected")
         host.status(0x22)
         self.assertEqual(states(), ["locked", "50", "on", "off"])
         host.status(6)
@@ -542,6 +559,7 @@ class Runtime(IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
         host.drop()
         self.assertEqual(states(), offline)
+        self.assertEqual(hass.states.get(health).state, "retry")
         with self.assertRaisesRegex(HomeAssistantError, "unconfirmed"):
             await action
         await asyncio.wait_for(proxy.login.wait(), 1)

@@ -44,7 +44,7 @@ Discovery goes straight to credentials. For manual setup choose **Import share (
 
 If Bluetooth fails, stay on the form. Move closer, close other Bluetooth clients, then select **Submit** again. You can edit the form directly. For 10 minutes after a connection failure, unchanged or blank key fields reuse the parsed key for the same lock. Correct a mistyped address or clear it to match a share automatically. No second upload is needed. If Home Assistant already saw a lock at the old address, re-enter a manual key to change locks. A new credential replaces the temporary one. Closing a discovery or reauthentication card can leave the flow open until the key expires.
 
-**Lock out of range?** Select **Add without verifying** and **Submit** on the first form or when retrying. For a QR image or share text, the Bluetooth address is optional. For a local key, enter the fixed address. Home Assistant saves the key even if it has never seen the lock and checks it automatically when one matching lock is in range, including after a restart. Without an address, entities appear only after a match. Leave the box unchecked to verify before saving. You can't defer a rejected key, Touch setup or key replacement.
+**Lock out of range?** Select **Add without verifying** and **Submit** on the first form or when retrying. For a QR image or share text, the Bluetooth address is optional. For a local key, enter the fixed address. Home Assistant saves the key even if it has never seen the lock and checks it automatically when one matching lock is in range, including after a restart. Without an address, only connection diagnostics appear until a match. Leave the box unchecked to verify before saving. You can't defer a rejected key, Touch setup or key replacement.
 
 Until the lock returns authenticated status, it stays unavailable. Commands aren't queued. Check **Settings → System → Repairs**. If a lock silently disconnects, check range and the current key; use **Reconfigure** to correct it. Two consecutive authentication failures pause attempts and request reauthentication. Remove the entry to stop verification. Once connected, turn the thumbturn by hand and confirm that the lock entity follows it before trying controls. Your read-only choice still applies.
 
@@ -115,6 +115,26 @@ conditions:
          and trigger.to_state.attributes.get('event_type') == 'unlock_confirmed'
          and as_timestamp(trigger.to_state.state, 0) > as_timestamp(trigger.from_state.last_changed) }}
 ```
+
+## Check the Bluetooth connection
+
+**Connection state** is on by default. Look under **Settings → Devices & services → Entities** for a pending share without a device page. **Waiting for discovery** means there is no usable match or route. **Connecting** and **Authenticating** become **Connected** only after a fresh authenticated reading. **Retry scheduled** means the link ended or an attempt failed. For **Authentication failed**, check the key and Repairs.
+
+Seven more diagnostics are off by default. Enable only those you need. They remain available during disconnects, but values can be unknown until observed. History and counters reset on reload.
+
+| Sensor | What it tells you |
+| --- | --- |
+| Last advertisement RSSI | Signal in dBm from the newest observed advertisement, not the live connection. Less negative is stronger. Unknown if the receiver supplied no signal or the observation is two minutes old. |
+| Last advertisement | Time of the last observation, retained even when the signal expires. |
+| Visible Bluetooth sources | Distinct receivers seen in the last two minutes. Unknown without an address. Zero does not mean disconnected. |
+| Last failure category | Most recent failure type, not necessarily an ongoing problem. |
+| Consecutive failures | Failed links since the last successful login and fresh status. |
+| Next retry | Scheduled retry time. Unknown when no retry is scheduled, including while awaiting a replacement key. |
+| Command response time | Milliseconds to the last matching command reply, including a rejection. Not motor travel time or proof the bolt moved. Read-only devices may never report it. |
+
+Sesame BLE checks Home Assistant’s cached observations every 30 seconds and when you download diagnostics. This picks up repeated advertisements without contacting the lock. Receivers without timestamps can be missed, and some locks stop advertising while connected.
+
+**Connected Bluetooth source** is a separate, optional lock sensor; it may be unknown or show an adapter address. **Download diagnostics** lists anonymous receiver signals, whether a known route matches, connection counts and up to five recent failure categories. It omits keys, addresses and activity history.
 
 ## Troubleshoot
 

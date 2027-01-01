@@ -24,6 +24,27 @@ DISCOVERY_KEY = discovery_flow.DiscoveryKey(domain="bluetooth", key=ADDRESS, ver
 
 
 class Pending(IsolatedAsyncioTestCase):
+    async def test_health_resolution(self):
+        from homeassistant.helpers import entity_registry as er
+
+        entry = await self.offline(secret=URL)
+        registry = er.async_get(self.hass)
+        uid = entry.entry_id + "_connection_state"
+        sensor = registry.async_get_entity_id("sensor", DOMAIN, uid)
+        self.assertIsNotNone(sensor)
+        self.assertIsNone(registry.async_get(sensor).device_id)
+        self.assertIn("Connection state", self.hass.states.get(sensor).name)
+        self.assertEqual(self.hass.states.get(sensor).state, "waiting_for_discovery")
+        await self.resolve_share(entry)
+        self.assertEqual(registry.async_get_entity_id("sensor", DOMAIN, uid), sensor)
+        self.assertIsNotNone(registry.async_get(sensor).device_id)
+        self.assertEqual(self.hass.states.get(sensor).state, "connected")
+        for key in ("rssi", "last_advertisement", "last_failure", "consecutive_failures",
+                    "next_retry", "response_ms", "visible_sources"):
+            item = registry.async_get_entity_id("sensor", DOMAIN, entry.entry_id + "_" + key)
+            self.assertEqual(registry.async_get(item).disabled_by, "integration")
+            self.assertEqual(registry.async_get(item).entity_category, "diagnostic")
+
     asyncSetUp = test_share_setup.ShareSetup.asyncSetUp
     submit = test_share_setup.ShareSetup.submit
     routes = test_share_setup.ShareSetup.routes
@@ -507,6 +528,8 @@ class Pending(IsolatedAsyncioTestCase):
             self.route.return_value = ADV
             await self.until(lambda: self.flow.async_progress_by_handler(DOMAIN))
             await asyncio.sleep(0.13)
+            self.assertEqual(entry.runtime_data.connection_state, "authentication_failed")
+            self.assertIsNone(entry.runtime_data.next_retry)
             self.assertEqual(len(self.peers), 2)
             self.assertIsNone(entry.runtime_data.status)
             self.fid = self.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]

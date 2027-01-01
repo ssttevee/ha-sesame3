@@ -1,8 +1,9 @@
 """Local Sesame 5 family locks."""
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import time
 
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_IGNORE, ConfigEntry
@@ -21,6 +22,7 @@ from pysesame_os3 import (
 )
 
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
+from .radio import Radio
 from .target import PENDING, advertised, claimed, matches, stable
 
 DOMAIN = "sesame_ble"
@@ -45,6 +47,8 @@ def make_client(secret: str, model: int | None) -> Client | TouchClient:
 
 
 def platforms(entry: ConfigEntry) -> list[Platform]:
+    if not entry.runtime_data.address:
+        return [Platform.SENSOR]
     return [Platform.SENSOR] if entry.data.get("model") in TOUCH_MODELS else PLATFORMS
 
 
@@ -64,6 +68,41 @@ class Sesame:
         self.last_status: datetime | None = None
         self.reconnects = 0
         self.last_failure: Failure | None = None
+        self.radio = Radio()
+        self.health_listeners: set[Callable[[], None]] = set()
+        self.connection_state = "waiting_for_discovery"
+        self.consecutive_failures = 0
+        self.recent_failures: deque[Failure] = deque(maxlen=5)
+        self.next_retry: datetime | None = None
+        self.response_ms: int | None = None
+        self.attempts = 0
+        if entry and entry.data.get(REJECTED):
+            self.connection_state = "authentication_failed"
+            self.last_failure = Failure.AUTH
+
+    def _phase(self, state: str) -> None:
+        self.connection_state = state
+        for listener in tuple(self.health_listeners):
+            listener()
+
+    def _response(self, milliseconds: int) -> None:
+        self.response_ms = milliseconds
+        self._phase(self.connection_state)
+
+    def _failure(self, reason: Failure) -> None:
+        self.last_failure = reason
+        self.recent_failures.append(reason)
+
+    def _lost(self, link: Link) -> None:
+        if link.failure:
+            self._failure(link.failure)
+            self.consecutive_failures += 1
+        if link.failure is Failure.AUTH:
+            self._phase("authentication_failed")
+        elif link.failure is Failure.NO_ROUTE:
+            self._phase("waiting_for_discovery")
+        else:
+            self._phase("retry")
 
     def publish(self, status: Status | TouchStatus | Settings | None) -> None:
         if isinstance(status, Settings):
@@ -72,8 +111,9 @@ class Sesame:
             return
         if status is None:
             self.session_start = None
-            if self.link and self.link.failure:
-                self.last_failure = self.link.failure
+            self.status = None
+            if self.link:
+                self._lost(self.link)
         else:
             now = datetime.now(UTC)
             if self.session_start is None:
@@ -82,6 +122,9 @@ class Sesame:
                 self.session_start = now
             self.last_status = now
         self.status = status
+        if status is not None and self.connection_state != "connected":
+            self.consecutive_failures = 0
+            self._phase("connected")
         self._notify()
 
     def _notify(self) -> None:
@@ -177,13 +220,18 @@ class Sesame:
                         )
 
                     # Keep the login session out of all entity and write paths.
-                    link = self.probe = Link(
-                        self.protocol, lambda status: None, self._notify_settings
-                    )
+                    def probe_status(status):
+                        if status is None and self.probe:
+                            self._lost(self.probe)
+
+                    link = self.probe = Link(self.protocol, probe_status, self._notify_settings)
                 else:
                     link = self.link = Link(
                         self.protocol, self.publish, self._notify_settings
                     )
+                link.phase = self._phase
+                link.response = self._response
+                self.attempts += 1
                 try:
                     await link.open(hass, self.address, check_target=check)
                     if pending:
@@ -206,8 +254,6 @@ class Sesame:
                         if isinstance(err, TimeoutError)
                         else Failure.CONNECT
                     )
-                    if link.failure:
-                        self.last_failure = link.failure
                     if link.failure is Failure.AUTH:
                         auth_errors += 1
                         failures = 0
@@ -242,7 +288,14 @@ class Sesame:
                         else "connection",
                         translation_placeholders={"name": self.entry.title},
                     )
-            await asyncio.sleep(delay)
+            if not (entry and auth_errors >= 2):
+                self.next_retry = datetime.now(UTC) + timedelta(seconds=delay)
+                self._phase(self.connection_state)
+            try:
+                await asyncio.sleep(delay)
+            finally:
+                self.next_retry = None
+                self._phase(self.connection_state)
             delay = min(delay * 2, 60)
 
     def _writable_link(self) -> Link:
@@ -279,7 +332,8 @@ class Sesame:
         try:
             await self._writable_link().command(locked)
         except MechanicalError as err:
-            self.last_failure = err.reason
+            self._failure(err.reason)
+            self._phase(self.connection_state)
             raise HomeAssistantError(str(err)) from None
         except TRANSPORT_ERRORS:
             raise HomeAssistantError(
@@ -300,8 +354,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
     from . import contact
 
     entry.runtime_data = Sesame(entry.data["address"], entry.data["secret"], entry)
+    await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
     if entry.runtime_data.address:
-        await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
+        entry.async_on_unload(entry.runtime_data.radio.stop)
+        entry.runtime_data.radio.start(hass, entry.runtime_data.address)
         contact.setup(hass, entry)
     if PENDING in entry.data:
         ir.async_create_issue(
@@ -320,12 +376,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
-    if (
-        entry.runtime_data.address
-        and not await hass.config_entries.async_unload_platforms(
-            entry, platforms(entry)
-        )
-    ):
+    if not await hass.config_entries.async_unload_platforms(entry, platforms(entry)):
         return False
     clear_issue(hass, entry)
     return True
