@@ -30,6 +30,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.fid = form["flow_id"]
         self.assertEqual(form["menu_options"], ["share", "manual"])
         share = await self.submit(next_step_id="share")
+        self.assertFalse(share["data_schema"]({})["add_without_verifying"])
         self.assertNotIn("touch", share["data_schema"].schema)
 
     async def manual(self):
@@ -37,6 +38,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         menu = await self.flow.async_init(DOMAIN, context={"source": "user"})
         self.fid = menu["flow_id"]
         form = await self.submit(next_step_id="manual")
+        self.assertFalse(form["data_schema"]({})["add_without_verifying"])
         self.assertNotIn("qr_image", form["data_schema"].schema)
 
     async def submit(self, **data):

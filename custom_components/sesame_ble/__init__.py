@@ -21,7 +21,7 @@ from pysesame_os3 import (
 )
 
 from .ble import TRANSPORT_ERRORS, Failure, Link, MechanicalError
-from .target import PENDING, stable
+from .target import PENDING, advertised, claimed, matches, stable
 
 DOMAIN = "sesame_ble"
 READ_ONLY = "read_only"
@@ -97,6 +97,27 @@ class Sesame:
         auth_errors = failures = 0
         entry = self.entry
         original = entry.data if entry else {}
+        if not self.address and PENDING in original:
+            # Do not register devices or entities with a placeholder MAC.
+            identity = Advertisement(
+                original["model"], True, bytes.fromhex(original[PENDING])
+            )
+            while entry.data is original and not entry.disabled_by:
+                found = matches(hass, identity)
+                if len(found) == 1:
+                    address = found.pop()
+                    if stable(hass, address, identity) and not claimed(
+                        hass, address, identity, exclude=entry
+                    ):
+                        hass.config_entries.async_update_entry(
+                            entry,
+                            unique_id=address,
+                            data={**original, "address": address},
+                        )
+                        hass.config_entries.async_schedule_reload(entry.entry_id)
+                        return
+                await asyncio.sleep(RETRY)
+            return
         while True:
             if original.get(REJECTED):
                 # Core suppresses reauth while Reconfigure is open. Keep the
@@ -117,8 +138,12 @@ class Sesame:
                 pending = PENDING in original
                 check = None
                 if pending:
-                    identity = Advertisement(
-                        original["model"], True, bytes.fromhex(original[PENDING])
+                    identity = (
+                        Advertisement(
+                            original["model"], True, bytes.fromhex(original[PENDING])
+                        )
+                        if original[PENDING]
+                        else advertised(hass, self.address)
                     )
 
                     def check(original=original, identity=identity):
@@ -128,6 +153,7 @@ class Sesame:
                             and entry.unique_id == self.address
                             and not entry.disabled_by
                             and stable(hass, self.address, identity)
+                            and not claimed(hass, self.address, identity, exclude=entry)
                         )
 
                     # Keep the login session out of all entity and write paths.
@@ -141,7 +167,7 @@ class Sesame:
                 try:
                     await link.open(hass, self.address, check_target=check)
                     if pending:
-                        data = dict(original)
+                        data = {**original, "model": identity.model}
                         del data[PENDING]
                         hass.config_entries.async_update_entry(entry, data=data)
                         original = entry.data
@@ -254,8 +280,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
     from . import contact
 
     entry.runtime_data = Sesame(entry.data["address"], entry.data["secret"], entry)
-    await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
-    contact.setup(hass, entry)
+    if entry.runtime_data.address:
+        await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
+        contact.setup(hass, entry)
     if PENDING in entry.data:
         ir.async_create_issue(
             hass,
@@ -273,7 +300,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SesameEntry) -> bool:
-    if not await hass.config_entries.async_unload_platforms(entry, platforms(entry)):
+    if (
+        entry.runtime_data.address
+        and not await hass.config_entries.async_unload_platforms(
+            entry, platforms(entry)
+        )
+    ):
         return False
     clear_issue(hass, entry)
     return True

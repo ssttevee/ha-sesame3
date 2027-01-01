@@ -24,6 +24,119 @@ class Pending(IsolatedAsyncioTestCase):
     routes = test_share_setup.ShareSetup.routes
     manual = test_share_setup.ShareSetup.manual
 
+    async def offline(self, **values):
+        self.scan.return_value = []
+        self.ad.return_value = None
+        self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.02))
+        result = await self.submit(**values, add_without_verifying=True, read_only=True)
+        self.assertEqual(result["type"], "create_entry", result.get("errors"))
+        entry = result["result"]
+        self.addAsyncCleanup(self.unload, entry.entry_id)
+        await self.hass.async_block_till_done()
+        self.route.assert_not_called()
+        self.assertIn("pending_uuid", entry.data)
+        self.assertTrue(entry.options["read_only"])
+        return entry
+
+    async def test_offline_share_restart_and_resolve(self):
+        entry = await self.offline(secret=URL)
+        duplicate = await self.flow.async_init(
+            DOMAIN,
+            context={"source": "user"},
+            data={"secret": URL, DEFER: True, "address": OTHER},
+        )
+        self.assertEqual(duplicate["reason"], "already_configured")
+        directory = self.hass.config.config_dir
+        await self.hass.async_start()
+        await self.hass.async_stop()
+        await test_ha.Runtime.start_core(self, directory)
+        self.routes()
+        self.scan = test_ha.bluetooth.async_discovered_service_info
+        self.scan.return_value = []
+        await self.hass.config_entries.async_initialize()
+        await self.hass.config_entries.async_setup(entry.entry_id)
+        restored = self.hass.config_entries.async_get_entry(entry.entry_id)
+        self.assertEqual(dict(restored.data), dict(entry.data))
+        self.ad.return_value = self.route.return_value = ADV
+        self.scan.return_value = [ADV, NS(**{**vars(ADV), "address": OTHER})]
+        await asyncio.sleep(0.1)
+        self.route.assert_not_called()
+        self.scan.return_value = [ADV]
+        await self.until(
+            lambda: (
+                getattr(restored, "runtime_data", None) and restored.runtime_data.status
+            )
+        )
+        self.assertEqual(restored.unique_id, ADDRESS)
+        self.assertNotIn("pending_uuid", restored.data)
+        with self.assertRaises(HomeAssistantError):
+            await restored.runtime_data.command(True)
+        self.assertEqual(len(self.peers[0].writes), 1)
+
+    async def test_offline_duplicate_legacy_key(self):
+        await self.manual()
+        result = await self.submit(address=ADDRESS, secret=KEY.hex())
+        entry = result["result"]
+        self.addAsyncCleanup(self.unload, entry.entry_id)
+        await self.hass.async_block_till_done()
+        self.scan.return_value = []
+        self.ad.return_value = None
+        result = await self.flow.async_init(
+            DOMAIN, context={"source": "user"}, data={"secret": URL, DEFER: True}
+        )
+        self.assertEqual(result["type"], "abort")
+        self.assertEqual(result["reason"], "already_configured")
+        self.assertTrue(entry.runtime_data.status)
+
+    async def test_offline_model_conflict(self):
+        self.scan.return_value = [
+            NS(
+                address=ADDRESS,
+                connectable=True,
+                manufacturer_data={0x055A: bytes([5, 0, 1]) + UUID},
+            )
+        ]
+        result = await self.submit(secret=URL, add_without_verifying=True)
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["errors"], {"secret": "wrong_lock"})
+        self.route.assert_not_called()
+
+    async def test_offline_manual(self):
+        await self.manual()
+        entry = await self.offline(address=ADDRESS.lower(), secret=KEY.hex())
+        self.assertEqual(entry.unique_id, ADDRESS)
+        self.ad.return_value = self.route.return_value = ADV
+        self.scan.return_value = [ADV]
+        await self.until(lambda: entry.runtime_data.status)
+        self.assertEqual(entry.data["model"], 7)
+
+    async def test_offline_upload_constrained(self):
+        token = test_qr.Upload.upload(self, test_qr.png(URL))
+        entry = await self.offline(address=ADDRESS, qr_image=token)
+        self.scan.return_value = [NS(**{**vars(ADV), "address": OTHER})]
+        self.ad.return_value = self.route.return_value = ADV
+        await asyncio.sleep(0.1)
+        self.route.assert_not_called()
+        self.scan.return_value = [ADV]
+        await self.until(lambda: entry.runtime_data.status)
+
+    async def test_first_submit_no_foreground_probe(self):
+        result = await self.submit(secret=URL, add_without_verifying=True)
+        self.assertEqual(result["type"], "create_entry")
+        entry = result["result"]
+        self.addAsyncCleanup(self.unload, entry.entry_id)
+        await self.hass.async_block_till_done()
+        await self.until(lambda: entry.runtime_data.status)
+        self.assertEqual(len(self.peers), 1)
+
+    async def test_offline_touch_forbidden(self):
+        await self.manual()
+        result = await self.submit(
+            address=ADDRESS, secret=KEY.hex(), touch=True, add_without_verifying=True
+        )
+        self.assertIn("touch", result["errors"])
+        self.route.assert_not_called()
+
     async def pending(self, **values):
         self.route.return_value = None
         self.enterContext(patch("custom_components.sesame_ble.RETRY", 0.02))
@@ -154,7 +267,7 @@ class Pending(IsolatedAsyncioTestCase):
         self.route.reset_mock()
         form = await self.submit(address="AA:BB", add_without_verifying=True)
         self.assertEqual(form["errors"], {"address": "invalid_address"})
-        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertFalse(form["data_schema"]({})[DEFER])
         form = await self.submit(address=OTHER)
         self.assertEqual(form["errors"], {"base": "wrong_lock"})
         self.route.assert_not_called()
@@ -172,11 +285,12 @@ class Pending(IsolatedAsyncioTestCase):
             self.assertEqual(form["errors"], {"base": "invalid_auth"})
         self.route.return_value = None
         form = await self.submit(**values)
-        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertFalse(form["data_schema"]({})[DEFER])
         form = await self.submit(address=ADDRESS, secret=KEY.hex())
         self.assertFalse(form["data_schema"]({})[DEFER])
         form = await self.submit(**values, add_without_verifying=True)
-        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertEqual(form["errors"], {"base": "invalid_auth"})
+        self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))
         self.flow.async_abort(self.fid)
 
     async def correction_without_advertisement(self, source):
@@ -317,15 +431,16 @@ class Pending(IsolatedAsyncioTestCase):
         self.assertFalse(self.peers[0].is_connected)
         self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))
 
-    async def test_missing_or_ambiguous_never_offers_save(self):
+    async def test_missing_retry_and_ambiguous_refusal(self):
         self.route.return_value = None
         for sightings in ([], [ADV, NS(**{**vars(ADV), "address": OTHER})]):
             self.scan.return_value = sightings
             form = await self.submit(secret=URL)
-            self.assertNotIn(DEFER, form["data_schema"].schema)
+            self.assertFalse(form["data_schema"]({})[DEFER])
         self.assertFalse(self.route.called)
-        form = await self.submit(address=ADDRESS)
-        self.assertNotIn(DEFER, form["data_schema"].schema)
+        form = await self.submit(address=ADDRESS, add_without_verifying=True)
+        self.assertEqual(form["errors"], {"base": "ambiguous"})
+        self.assertFalse(self.route.called)
         self.flow.async_abort(self.fid)
 
     async def test_replace_and_duplicate(self):
@@ -333,7 +448,7 @@ class Pending(IsolatedAsyncioTestCase):
         await self.submit(secret=URL)
         form = await self.submit(secret="malformed", add_without_verifying=True)
         self.assertIn("secret", form["errors"])
-        self.assertNotIn(DEFER, form["data_schema"].schema)
+        self.assertFalse(form["data_schema"]({})[DEFER])
         self.assertEqual((await self.submit())["errors"], {"base": "choose_one"})
         entry = await self.pending()
         result = await self.flow.async_init(

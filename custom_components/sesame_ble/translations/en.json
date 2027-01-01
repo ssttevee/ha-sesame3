@@ -155,6 +155,7 @@
     },
     "error": {
       "manual_secret": "Enter the 32-digit hexadecimal local key, not a share.",
+      "verify_touch": "Clear Add without verifying to set up Touch monitoring.",
       "confirm_possession": "Confirm possession and authorization or cancel.",
       "expired": "The temporary key expired. Enter or upload it again.",
       "needs_setup": "This lock reports that it is unregistered. Check the physical device and open its Bluetooth discovery card. Do not enter the printed label as a key.",
@@ -178,6 +179,7 @@
       "registration_changed": "Discovery changed or disappeared. Nothing was sent. Check the physical device and its registration state before continuing.",
       "registration_unavailable": "Home Assistant sent nothing. A lost registration reply could leave you without an owner key. If interrupted, check with the owner or support before retrying. Owners without a current key can follow the manufacturer's physical reset instructions. Do not rely on old keys or backups after reset. For new or reset locks, use manufacturer setup, import the current key and make an encrypted backup. After verified login, open Configure to calibrate the lock positions.",
       "unique_id_mismatch": "This entry does not match the lock address.",
+      "pending": "Wait for the lock to come into range before replacing its key.",
       "expired": "The key was discarded. Start setup again.",
       "already_configured": "This lock is already configured.",
       "already_in_progress": "Setup for this lock is already in progress.",

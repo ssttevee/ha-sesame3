@@ -43,7 +43,7 @@ from .calibration import SAMPLE_AGE, CalibrationOptions
 from .contact import CONTACT
 from .credentials import MODELS, Credential, CredentialError, parse_credential
 from .qr import read_upload
-from .target import ADDRESS, matches, stable
+from .target import ADDRESS, claimed, conflicts, matches, stable
 
 PASSWORD = TextSelector(
     TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
@@ -415,6 +415,8 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         if entry:
             self._address = entry.data["address"]
+            if not self._address:
+                return self.async_abort(reason="pending")
             if entry.unique_id != self._address:
                 return self.async_abort(reason="unique_id_mismatch")
             self.context["title_placeholders"] = {"address": self._address}
@@ -435,7 +437,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
     async def _submit(self, step, inputs, entry) -> ConfigFlowResult:
         held = self._pending
         expired = self._expired_step
-        defer = self._eligible and inputs.get(DEFER) is True
+        defer = inputs.get(DEFER) is True and step in ("manual", "share", "discovered")
         address = self._address or inputs.get("address", "").strip().upper()
         read_only = inputs.get(READ_ONLY, False)
         touch = (
@@ -484,6 +486,10 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                     errors["address"] = "invalid_address"
                 elif not value and held.touch != touch:
                     errors["base"] = "wrong_lock"
+                elif defer and touch:
+                    errors["touch"] = "verify_touch"
+                elif defer and step == "share" and not credential.identity:
+                    errors[field] = "invalid_share"
                 else:
                     invalid_address = not (
                         ADDRESS.fullmatch(address)
@@ -524,7 +530,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                         )
                     self._clear()
                     return await self._attempt(
-                        attempt, retry=held is not None, defer=bool(defer and same)
+                        attempt, retry=held is not None, defer=defer
                     )
         self._clear()
         if address and not ADDRESS.fullmatch(address):
@@ -540,7 +546,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         touch: bool = False,
     ) -> ConfigFlowResult:
         fields = {}
-        if self._eligible:
+        if step in ("share", "manual") or self._eligible:
             fields[vol.Optional(DEFER, default=False)] = bool
         if not self._address:
             fields[vol.Optional("address")] = str
@@ -594,14 +600,19 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         if self._removed:
             return self.async_abort(reason="expired")
         address = attempt.address
+        identity = attempt.credential.identity
+        if defer and attempt.key_digest in self._rejected:
+            return self._form(
+                attempt.step, {"base": "invalid_auth"}, attempt.read_only, address
+            )
         if not address:
             # Local scanners and active proxies may see the same address.
-            found = matches(self.hass, attempt.credential.identity)
-            if len(found) != 1:
+            found = matches(self.hass, identity)
+            if len(found) > 1 or (not found and not defer):
                 return self._retry(
                     attempt, "ambiguous" if found else "missing_advertisement"
                 )
-            address = found.pop()
+            address = found.pop() if found else attempt.target
         if attempt.target and address != attempt.target:
             return self._form(
                 attempt.step,
@@ -616,8 +627,16 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         elif attempt.step == "reauth_confirm":
             entry = self._get_reauth_entry()
         else:
-            await self.async_set_unique_id(address, raise_on_progress=False)
+            unique_id = address or f"share-{identity.model}-{identity.uuid.hex()}"
+            await self.async_set_unique_id(unique_id, raise_on_progress=False)
             self._abort_if_unique_id_configured()
+            if claimed(
+                self.hass,
+                address,
+                identity,
+                secret=attempt.credential.secret if defer else None,
+            ):
+                return self.async_abort(reason="already_configured")
         if entry and (entry.unique_id != address or entry.data["address"] != address):
             return self.async_abort(reason="unique_id_mismatch")
         original = entry.data if entry else None
@@ -639,7 +658,7 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             identity = data["identity"]
             attempt = replace(attempt, identity=identity, target=address)
             self._eligible = (
-                not entry
+                attempt.step == "discovered"
                 and identity is not None
                 and attempt.key_digest not in self._rejected
                 and stable(self.hass, address, identity)
@@ -669,6 +688,8 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                 f"Sesame {TOUCH_MODELS[data['model']]} UNTESTED {address[-5:]}"
                 if attempt.touch
                 else f"Sesame {address[-5:]}"
+                if address
+                else MODELS[data["model"]]
             ),
             data=data,
             options={READ_ONLY: attempt.touch or attempt.read_only},
@@ -682,7 +703,11 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         retry: bool,
         defer: bool,
     ) -> tuple[dict, dict]:
-        info = bluetooth.async_last_service_info(self.hass, address, connectable=True)
+        info = (
+            bluetooth.async_last_service_info(self.hass, address, connectable=True)
+            if address
+            else None
+        )
         model = None
         # On retry the discovery card is only a constraint, not a fresh sighting.
         adv = None if retry else self._advertisement
@@ -709,6 +734,37 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             model = adv.model
         if model is not None and entry and entry.data.get("model", model) != model:
             return {}, {"base": "wrong_lock"}
+        if not entry and adv and claimed(self.hass, address, adv):
+            return {}, {"base": "wrong_lock"}
+        if defer:
+            expected = (
+                attempt.credential.identity
+                or attempt.identity
+                or self._advertisement
+                or adv
+            )
+            if info and (info.address.upper() != address or not adv):
+                return {}, {"base": "wrong_lock"}
+            if conflicts(self.hass, address, expected):
+                return {}, {attempt.field: "wrong_lock"}
+            if expected and (
+                expected.uuid in (bytes(16), b"\xff" * 16) or (adv and adv != expected)
+            ):
+                return {}, {attempt.field: "wrong_lock"}
+            if expected:
+                found = matches(self.hass, expected)
+                if len(found) > 1:
+                    return {}, {"base": "ambiguous"}
+                if found and found != {address}:
+                    return {}, {attempt.field: "wrong_lock"}
+            data = {
+                "address": address,
+                "secret": attempt.credential.secret,
+                PENDING: None,
+            }
+            if expected:
+                data.update({"model": expected.model, PENDING: expected.uuid.hex()})
+            return data, {}
         if attempt.identity and adv != attempt.identity:
             return {}, {"base": "wrong_lock" if adv else "missing_advertisement"}
         if attempt.credential.identity:
@@ -724,12 +780,8 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
         if pending:
             if not adv:
                 return {}, {"base": "missing_advertisement"}
-            if adv.uuid.hex() != entry.data[PENDING]:
+            if entry.data[PENDING] and adv.uuid.hex() != entry.data[PENDING]:
                 return {}, {"base": "wrong_lock"}
-        if defer and not entry and adv and attempt.key_digest not in self._rejected:
-            if not stable(self.hass, address, adv):
-                return {}, {"base": "missing_advertisement"}
-            return {**data, PENDING: adv.uuid.hex()}, {}
 
         # A lock may have only one slot. Let the running session close fully
         # before probing, without unloading entities or interrupting a command.
@@ -763,7 +815,9 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
                     ):
                         return False
                     if pending:
-                        return stable(self.hass, address, adv)
+                        return stable(self.hass, address, adv) and not claimed(
+                            self.hass, address, adv, exclude=entry
+                        )
                     if adv and info and 0x055A in info.manufacturer_data:
                         latest = bluetooth.async_last_service_info(
                             self.hass, address, connectable=True
