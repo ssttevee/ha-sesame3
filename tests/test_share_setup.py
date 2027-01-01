@@ -43,6 +43,7 @@ class ShareSetup(IsolatedAsyncioTestCase):
         return await self.flow.async_configure(self.fid, data)
 
     async def saved(self, result):
+        self.assertEqual(result["type"], "create_entry", result.get("errors"))
         entry = result["result"]
         self.addAsyncCleanup(self.hass.config_entries.async_unload, entry.entry_id)
         await self.hass.async_block_till_done()
@@ -96,6 +97,62 @@ class ShareSetup(IsolatedAsyncioTestCase):
         self.assertFalse(self.peers[0].is_connected)
         self.assertNotIn(KEY.hex(), str(form))
         await self.saved(await self.submit(address=ADDRESS))
+
+    async def test_correct_unseen_manual_address(self):
+        await self.manual()
+        self.ad.return_value = self.route.return_value = None
+        form = await self.submit(
+            address="11:22:33:44:55:66", secret=KEY.hex(), read_only=True
+        )
+        self.assertEqual(form["errors"], {"base": "cannot_connect"})
+        self.ad.return_value = self.route.return_value = ADV
+        await self.saved(await self.submit(address=ADDRESS))
+
+    async def test_explicit_key_after_address_edit(self):
+        await self.manual()
+        self.route.return_value = None
+        await self.submit(address="11:22:33:44:55:66", secret=KEY.hex(), read_only=True)
+        self.route.return_value = ADV
+        await self.saved(await self.submit(address=ADDRESS, secret=KEY.hex()))
+
+    async def test_malformed_address_preserves_upload_and_deadline(self):
+        token = self.upload(test_qr.png(test_qr.URL))
+        self.route.return_value = None
+        await self.submit(qr_image=token, read_only=True)
+        flow = self.flow._progress[self.fid]
+        timer = flow._timer
+        form = await self.submit(address="AA:BB", qr_image=token)
+        self.assertEqual(form["errors"], {"address": "invalid_address"})
+        self.assertIs(flow._timer, timer)
+        self.assertFalse(timer.cancelled())
+        self.route.return_value = ADV
+        await self.saved(await self.submit(address=ADDRESS))
+
+    async def test_malformed_address_on_first_upload(self):
+        token = self.upload(test_qr.png(test_qr.URL))
+        form = await self.submit(address="AA:BB", qr_image=token, read_only=True)
+        self.assertEqual(form["errors"], {"address": "invalid_address"})
+        with patch("custom_components.sesame_ble.config_flow.read_upload") as read:
+            await self.saved(await self.submit(address=ADDRESS, qr_image=token))
+            read.assert_not_called()
+
+    async def test_correct_share_address(self):
+        self.ad.return_value = None
+        form = await self.submit(
+            address="11:22:33:44:55:66", secret=URL, read_only=True
+        )
+        self.assertEqual(form["errors"], {"base": "missing_advertisement"})
+        self.ad.return_value = ADV
+        await self.saved(await self.submit(address=ADDRESS))
+
+    async def test_clear_qr_address_after_typo(self):
+        token = self.upload(test_qr.png(test_qr.URL))
+        self.ad.return_value = None
+        await self.submit(address="11:22:33:44:55:66", qr_image=token, read_only=True)
+        self.ad.return_value = ADV
+        with patch("custom_components.sesame_ble.config_flow.read_upload") as read:
+            await self.saved(await self.submit(qr_image=token))
+            read.assert_not_called()
 
     async def test_inline_upload(self):
         token = self.upload(test_qr.png(test_qr.URL))

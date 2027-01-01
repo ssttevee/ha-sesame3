@@ -30,7 +30,7 @@ https://github.com/ssttevee/ha-sesame3
 
 Discovery goes straight to credentials. For manual setup choose **Import share (text or QR)** and leave the address blank to match one nearby registered lock, or **Enter local key** and supply the address. If several match, check the lock and enter its known address.
 
-If Bluetooth fails, stay on the form. Move closer, close other Bluetooth clients, then select **Submit** again. You can edit the form directly. For 10 minutes after a connection failure, unchanged or blank key fields reuse the parsed key for the same lock. No second upload is needed. A new credential replaces the temporary one. Closing a discovery or reauthentication card can leave the flow open until the key expires.
+If Bluetooth fails, stay on the form. Move closer, close other Bluetooth clients, then select **Submit** again. You can edit the form directly. For 10 minutes after a connection failure, unchanged or blank key fields reuse the parsed key for the same lock. Correct a mistyped address or clear it to match a share automatically. No second upload is needed. If Home Assistant already saw a lock at the old address, re-enter a manual key to change locks. A new credential replaces the temporary one. Closing a discovery or reauthentication card can leave the flow open until the key expires.
 
 **Weak signal?** If Home Assistant can identify one registered lock but can't finish connecting, select **Add without verifying** and **Submit**. This saves the local key now and retries automatically, even after a restart. Leave it unchecked to verify before saving. The option isn't available for a rejected key, Touch or key replacement.
 
