@@ -19,7 +19,7 @@ def advertised(hass: HomeAssistant, address: str) -> Advertisement | None:
 
 def claimed(hass, address, identity, *, exclude=None, secret=None):
     """Check both namespaces, including disabled and unresolved entries."""
-    for entry in hass.config_entries.async_entries("sesame_ble"):
+    for entry in hass.config_entries.async_entries("sesame_ble", include_ignore=False):
         if entry is exclude:
             continue
         if address and address in (entry.unique_id, entry.data.get("address")):

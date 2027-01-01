@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from time import time
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -109,7 +109,16 @@ class Sesame:
                     if stable(hass, address, identity) and not claimed(
                         hass, address, identity, exclude=entry
                     ):
-                        hass.config_entries.async_update_entry(
+                        entries = hass.config_entries
+                        existing = entries.async_entry_for_domain_unique_id(
+                            DOMAIN, address
+                        )
+                        if existing and existing.source == SOURCE_IGNORE:
+                            # Unlike a user flow, an in-place update doesn't
+                            # retire ignored discoveries. Recheck after removal.
+                            await entries.async_remove(existing.entry_id)
+                            continue
+                        entries.async_update_entry(
                             entry,
                             unique_id=address,
                             data={**original, "address": address},

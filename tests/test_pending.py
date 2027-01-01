@@ -38,6 +38,49 @@ class Pending(IsolatedAsyncioTestCase):
         self.assertTrue(entry.options["read_only"])
         return entry
 
+    async def ignore_discovery(self):
+        result = await self.flow.async_init(
+            DOMAIN,
+            context={"source": "ignore"},
+            data={"unique_id": ADDRESS, "title": "Ignored lock"},
+        )
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+
+    def assert_owner(self, entry):
+        entries = self.hass.config_entries
+        self.assertEqual(entries.async_entries(DOMAIN), [entry])
+        self.assertIs(entries.async_entry_for_domain_unique_id(DOMAIN, ADDRESS), entry)
+
+    async def test_ignored_share(self):
+        await self.ignore_discovery()
+        result = await self.submit(secret=URL, read_only=True)
+        await test_share_setup.ShareSetup.saved(self, result)
+        self.assert_owner(result["result"])
+
+    async def test_ignored_manual(self):
+        await self.ignore_discovery()
+        await self.manual()
+        result = await self.submit(address=ADDRESS, secret=KEY.hex(), read_only=True)
+        await test_share_setup.ShareSetup.saved(self, result)
+        self.assert_owner(result["result"])
+
+    async def test_ignored_offline_manual(self):
+        await self.ignore_discovery()
+        await self.manual()
+        self.assert_owner(await self.offline(address=ADDRESS, secret=KEY.hex()))
+
+    async def test_ignored_offline_share(self):
+        await self.ignore_discovery()
+        entry = await self.offline(secret=URL)
+        self.ad.return_value = self.route.return_value = ADV
+        self.scan.return_value = [ADV]
+        await self.until(
+            lambda: getattr(entry, "runtime_data", None) and entry.runtime_data.status
+        )
+        self.assert_owner(entry)
+        self.assertNotIn("pending_uuid", entry.data)
+
     async def test_offline_share_restart_and_resolve(self):
         entry = await self.offline(secret=URL)
         duplicate = await self.flow.async_init(
