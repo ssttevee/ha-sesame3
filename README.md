@@ -38,8 +38,6 @@ https://github.com/ssttevee/ha-sesame3
 
 Turn the switch back on immediately after capture. This does **not** revoke the reusable key in the screenshot. Avoid photo sync, delete all copies (including trash) after import, and protect Home Assistant backups.
 
-“This looks like a 10-minute encrypted share” is a hint, not proof. It means the pasted link or decoded QR contains only `t=sk` and a nonempty `sk`, without a role or name. An incomplete link can look the same, and other encrypted shares may not match. Check the setting in the app and [capture a fresh share](#choose-one-credential) rather than editing the link.
-
 ### Connect in Home Assistant
 
 Discovery goes straight to credentials. For manual setup choose **Import share (text or QR)** and leave the address blank to match one nearby registered lock, or **Enter local key** and supply the address. If several match, check the lock and enter its known address.
