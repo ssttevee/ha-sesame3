@@ -8,14 +8,19 @@ from unittest.mock import patch
 import test_ha
 import test_qr
 import test_share_setup
+from homeassistant.config_entries import signal_discovered_config_entry_removed
+from homeassistant.core import CoreState, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import discovery_flow
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from test_ble import ADDRESS, KEY, Peer
 from test_ha import DOMAIN
 from test_onboarding import ADV, URL, UUID
 
 OTHER = "11:22:33:44:55:66"
 DEFER = "add_without_verifying"
+DISCOVERY_KEY = discovery_flow.DiscoveryKey(domain="bluetooth", key=ADDRESS, version=1)
 
 
 class Pending(IsolatedAsyncioTestCase):
@@ -41,7 +46,7 @@ class Pending(IsolatedAsyncioTestCase):
     async def ignore_discovery(self):
         result = await self.flow.async_init(
             DOMAIN,
-            context={"source": "ignore"},
+            context={"source": "ignore", "discovery_key": DISCOVERY_KEY},
             data={"unique_id": ADDRESS, "title": "Ignored lock"},
         )
         self.assertEqual(result["type"], "create_entry")
@@ -72,14 +77,72 @@ class Pending(IsolatedAsyncioTestCase):
 
     async def test_ignored_offline_share(self):
         await self.ignore_discovery()
-        entry = await self.offline(secret=URL)
+        await self.resolve_share(await self.offline(secret=URL))
+
+    async def resolve_share(self, entry, expected_cards=()):
         self.ad.return_value = self.route.return_value = ADV
         self.scan.return_value = [ADV]
         await self.until(
             lambda: getattr(entry, "runtime_data", None) and entry.runtime_data.status
         )
+        await self.hass.async_block_till_done()
         self.assert_owner(entry)
+        self.assertEqual(entry.data["secret"], KEY.hex())
         self.assertNotIn("pending_uuid", entry.data)
+        self.assertEqual(
+            [
+                f["context"]["unique_id"]
+                for f in self.flow.async_progress_by_handler(DOMAIN)
+            ],
+            list(expected_cards),
+        )
+
+    async def open_discovery_card(self, address):
+        result = await self.flow.async_init(
+            DOMAIN,
+            context={
+                "source": "bluetooth",
+                "discovery_key": discovery_flow.DiscoveryKey(
+                    domain="bluetooth", key=address, version=1
+                ),
+            },
+            data=NS(**{**vars(ADV), "address": address}),
+        )
+        self.assertEqual(result["type"], "form")
+
+    async def test_discovery_card_on_first_sighting(self):
+        entry = await self.offline(secret=URL)
+        await self.open_discovery_card(OTHER)
+        await self.open_discovery_card(ADDRESS)
+        await self.resolve_share(entry, [OTHER])
+        late = await self.flow.async_init(
+            DOMAIN, context={"source": "bluetooth"}, data=ADV
+        )
+        self.assertEqual(late["reason"], "already_configured")
+
+    async def test_discovery_card_on_retiring_ignore(self):
+        await self.ignore_discovery()
+        entry = await self.offline(secret=URL)
+        await self.open_discovery_card(OTHER)
+        self.hass.set_state(CoreState.running)
+        rediscovered = []
+
+        @callback
+        def rediscover(removed):
+            # Bluetooth rediscovers the address when Core removes the ignore.
+            for key in removed.discovery_keys["bluetooth"]:
+                rediscovered.append(key)
+                discovery_flow.async_create_flow(
+                    self.hass, DOMAIN, {"source": "bluetooth"}, ADV, discovery_key=key
+                )
+
+        self.addCleanup(
+            async_dispatcher_connect(
+                self.hass, signal_discovered_config_entry_removed("bluetooth"), rediscover
+            )
+        )
+        await self.resolve_share(entry, [OTHER])
+        self.assertEqual(rediscovered, [DISCOVERY_KEY])
 
     async def test_offline_share_restart_and_resolve(self):
         entry = await self.offline(secret=URL)

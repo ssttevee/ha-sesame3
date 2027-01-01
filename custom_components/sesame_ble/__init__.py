@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from time import time
 
-from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry
+from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_IGNORE, ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -123,7 +123,18 @@ class Sesame:
                             unique_id=address,
                             data={**original, "address": address},
                         )
-                        hass.config_entries.async_schedule_reload(entry.entry_id)
+                        # Updating in place skips Core's flow cleanup. Ignore on
+                        # a stale discovery card would replace the saved lock.
+                        for flow in entries.flow.async_progress_by_handler(
+                            DOMAIN,
+                            include_uninitialized=True,
+                            match_context={
+                                "source": SOURCE_BLUETOOTH,
+                                "unique_id": address,
+                            },
+                        ):
+                            entries.flow.async_abort(flow["flow_id"])
+                        entries.async_schedule_reload(entry.entry_id)
                         return
                 await asyncio.sleep(RETRY)
             return
