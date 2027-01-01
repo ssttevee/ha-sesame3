@@ -162,6 +162,7 @@
       "invalid_image": "Could not read a supported share. Try cropping to one upright QR (PNG or JPEG, up to 5 MiB) or paste the share text. If you used a 10-minute QR, follow the instructions above.",
       "invalid_address": "Enter a Bluetooth address with six colon-separated hexadecimal pairs.",
       "invalid_secret": "Enter 32 hexadecimal digits, an ssm://UI share URL or the complete Base64 sk value.",
+      "short_share": "This looks like a 10-minute encrypted share. Follow the instructions above to create a new share, then try again.",
       "invalid_share": "Use a Sesame 5 family Owner or Manager share, not a guest link. If you used a 10-minute QR, follow the instructions above.",
       "wrong_lock": "The model or device ID does not match this lock. Check the selected address and share.",
       "missing_advertisement": "No matching registered lock in range. Check Bluetooth coverage and retry.",

@@ -326,6 +326,63 @@ class ShareSetup(IsolatedAsyncioTestCase):
             self.assertNotIn("turn off", text.lower())
             self.assertNotIn("encryption is off", text.lower())
 
+    async def test_short_replacement(self):
+        for field in ("secret", "qr_image"):
+            flow = await self.edit_upload()
+            value = test_qr.SHORT
+            if field == "qr_image":
+                value = self.upload(test_qr.png(value, version=6))
+            result = await self.submit(**{field: value}, add_without_verifying=True)
+            self.assertEqual(result["errors"], {field: "short_share"})
+            self.assertNotIn(value, str(result))
+            self.assertIsNone(flow._pending)
+            self.assertFalse(flow._eligible)
+            self.assertEqual((await self.submit())["errors"], {"base": "choose_one"})
+            self.assertFalse(self.peers)
+            self.assertFalse(self.hass.config_entries.async_entries(DOMAIN))
+        await self.saved(await self.submit(secret=URL, read_only=True))
+
+    async def test_short_correction(self):
+        result = await self.submit(secret=URL, read_only=True)
+        await self.saved(result)
+        entry = result["result"]
+        before = dict(entry.data)
+        peers = len(self.peers)
+        for source in ("reauth", "reconfigure"):
+            form = await self.flow.async_init(
+                DOMAIN,
+                context={"source": source, "entry_id": entry.entry_id},
+                data=entry.data if source == "reauth" else None,
+            )
+            self.fid = form["flow_id"]
+            for field, value in (
+                ("secret", test_qr.SHORT),
+                ("qr_image", self.upload(test_qr.screenshot("JPEG", text=test_qr.SHORT))),
+            ):
+                result = await self.submit(**{field: value})
+                self.assertEqual(result["errors"], {field: "short_share"})
+                self.assertEqual(result["step_id"], form["step_id"])
+                self.assertEqual(entry.data, before)
+                self.assertEqual(len(self.peers), peers)
+            self.flow.async_abort(self.fid)
+
+    async def test_short_shape(self):
+        for query in (
+            "t=sk&sk=", "t=sk", "sk=x", "t=sk&sk=x&", "t=sk&sk=x#frag",
+            "t=sk&sk=x&n=", "t=sk&sk=x&l=", "t=sk&sk=x&l=2", "t=sk&sk=x&extra=y",
+            "t=sk&sk=x&sk=y", "t=sk&sk=x&t=sk", "t=SK&sk=x", "t=sk&sk=%xx",
+            "t=sk&sk=a b", "t=sk&sk=%20", "t=sk&sk=x;l=2", "t=sk&sk=x%00",
+        ):
+            with self.subTest(query=query):
+                form = await self.submit(secret="ssm://UI?" + query)
+                self.assertEqual(form["errors"], {"secret": "invalid_share"})
+        with patch("custom_components.sesame_ble.credentials.b64decode") as decode:
+            for query in ("sk=x&t=sk", "t=sk&sk=" + test_qr.SK):
+                form = await self.submit(secret="ssm://UI?" + query)
+                self.assertEqual(form["errors"], {"secret": "short_share"})
+            decode.assert_not_called()
+        self.flow.async_abort(self.fid)
+
     async def test_unrecognized_replacement(self):
         flow = await self.edit_upload()
         token = self.upload(test_qr.png("https://example.invalid/" + test_qr.SK))

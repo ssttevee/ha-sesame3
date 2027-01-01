@@ -36,11 +36,19 @@ def parse_credential(value: str) -> Credential:
             key, sep, data = part.partition("=")
             if not sep or key not in ("sk", "t", "l", "n") or key in fields:
                 raise CredentialError("invalid_share")
-            # Literal '+' is part of standard base64, not a form space.
-            fields[key] = unquote(data)
-        if fields.get("t") != "sk" or fields.get("l") not in ("0", "1"):
+            fields[key] = data
+        # Observed URL shape only. Never unpack or redeem an opaque token.
+        if fields.keys() == {"t", "sk"} and fields["t"] == "sk":
+            token = fields["sk"]
+            if re.fullmatch(r"[A-Za-z0-9._~%+/=-]+", token) and not re.search(
+                r"%(?:[01][0-9a-fA-F]|20|7[fF])", token
+            ):
+                raise CredentialError("short_share")
+        role = unquote(fields.get("l", ""))
+        if unquote(fields.get("t", "")) != "sk" or role not in ("0", "1"):
             raise CredentialError("invalid_share")
-        value = fields.get("sk", "")
+        # Literal '+' is part of standard base64, not a form space.
+        value = unquote(fields.get("sk", ""))
 
     # OS3 app share (Android KeyQrCodeFG / iOS URL+Sesame2):
     # model[1], secret[16], public field[4], index[2], UUID[16].

@@ -470,7 +470,10 @@ class SesameFlow(ConfigFlow, domain=DOMAIN):
             try:
                 credential = parse_credential(value) if value else held.credential
             except CredentialError as err:
-                errors[field] = "invalid_share" if upload else str(err)
+                error = str(err)
+                if upload and error == "invalid_secret":
+                    error = "invalid_share"
+                errors[field] = error
             else:
                 if (touch or step == "manual") and credential.identity:
                     errors[field] = "manual_secret"
